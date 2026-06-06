@@ -1,0 +1,6406 @@
+================================================================================
+PROJECT DUMP
+Generated: 2026-06-06 08:09:26
+Root directory: C:\Users\saaba\Desktop\На экзамен\Демо\Автосервис
+================================================================================
+
+
+================================================================================
+FILE: bd.php
+SIZE: 1091 bytes
+================================================================================
+
+<?php
+$host = 'localhost';
+$dbname = 'project_sabanov'; // Используем точное имя из твоего SQL-дампа (в нижнем регистре)
+$username = 'root';
+$password = ''; // Пароль по умолчанию в XAMPP/OpenServer пустой
+
+try {
+    // Создаем подключение через PDO
+    $pdo = new PDO("mysql:host=$host;dbname=$dbname;charset=utf8mb4", $username, $password);
+    
+    // Настраиваем режим ошибок на исключения
+    $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+    
+    // Настраиваем режим получения данных по умолчанию как ассоциативный массив
+    $pdo->setAttribute(PDO::ATTR_DEFAULT_FETCH_MODE, PDO::FETCH_ASSOC);
+} catch (PDOException $e) {
+    // В случае ошибки подключения выводим сообщение и останавливаем скрипт
+    die("Ошибка подключения к базе данных: " . $e->getMessage());
+}
+?>
+
+================================================================================
+FILE: dashboard.php
+SIZE: 20349 bytes
+================================================================================
+
+<?php
+session_start();
+require 'bd.php';
+
+// Проверка авторизации и роли
+if (!isset($_SESSION['user_id']) || $_SESSION['user_role'] !== 'master_receiver') {
+    header('Location: index.php');
+    exit;
+}
+
+$message = '';
+$msg_type = '';
+
+// ==========================================
+// ОБРАБОТКА POST-ЗАПРОСОВ
+// ==========================================
+
+// 1. Добавление нового сотрудника
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['action'] === 'add_user') {
+    $login = trim($_POST['login'] ?? '');
+    $password = $_POST['password'] ?? '';
+    $fio = trim($_POST['fio'] ?? '');
+    $role = $_POST['role'] ?? '';
+    $allowed_roles = ['master_receiver', 'Auto_mechanic', 'Autodiagnostic'];
+
+    if (empty($login) || empty($password) || empty($fio) || !in_array($role, $allowed_roles)) {
+        $message = "Заполните все поля корректно";
+        $msg_type = 'error';
+    } elseif (!preg_match('/^[А-ЯЁ][а-яё]+\s[А-ЯЁ][а-яё]+\s[А-ЯЁ][а-яё]+$/u', $fio)) {
+        $message = "ФИО должно быть в формате: Фамилия Имя Отчество";
+        $msg_type = 'error';
+    } else {
+        try {
+            $stmt = $pdo->prepare("SELECT id FROM users WHERE login = ?");
+            $stmt->execute([$login]);
+            if ($stmt->fetch()) {
+                $message = "Пользователь с таким логином уже существует";
+                $msg_type = 'error';
+            } else {
+                $hash = password_hash($password, PASSWORD_BCRYPT);
+                $stmt = $pdo->prepare("INSERT INTO users (login, password, role, fio, is_blocked, fail_attempts) VALUES (?, ?, ?, ?, 0, 0)");
+                $stmt->execute([$login, $hash, $role, $fio]);
+                $message = "Сотрудник успешно зарегистрирован";
+                $msg_type = 'success';
+            }
+        } catch (PDOException $e) {
+            $message = "Ошибка: " . $e->getMessage();
+            $msg_type = 'error';
+        }
+    }
+}
+
+// 2. Удаление сотрудника (замена блока "Уволить/Восстановить")
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['action'] === 'delete_user') {
+    $user_id = (int)($_POST['user_id'] ?? 0);
+    // Запрещаем удалять самого себя
+    if ($user_id > 0 && $user_id != $_SESSION['user_id']) {
+        $stmt = $pdo->prepare("DELETE FROM users WHERE id = ?");
+        $stmt->execute([$user_id]);
+        $message = "Сотрудник удалён из системы";
+        $msg_type = 'success';
+    } else {
+        $message = "Невозможно удалить текущего пользователя";
+        $msg_type = 'error';
+    }
+}
+
+// 3. Редактирование данных сотрудника
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['action'] === 'edit_user') {
+    $user_id = (int)($_POST['user_id'] ?? 0);
+    $login = trim($_POST['login'] ?? '');
+    $password = $_POST['password'] ?? '';
+    $fio = trim($_POST['fio'] ?? '');
+    $role = $_POST['role'] ?? '';
+    $allowed_roles = ['master_receiver', 'Auto_mechanic', 'Autodiagnostic'];
+
+    if ($user_id > 0 && !empty($login) && !empty($fio) && in_array($role, $allowed_roles)) {
+        if (!preg_match('/^[А-ЯЁ][а-яё]+\s[А-ЯЁ][а-яё]+\s[А-ЯЁ][а-яё]+$/u', $fio)) {
+            $message = "ФИО должно быть в формате: Фамилия Имя Отчество";
+            $msg_type = 'error';
+        } else {
+            try {
+                // Проверка на дубликат логина (исключая текущего редактируемого пользователя)
+                $stmt_check = $pdo->prepare("SELECT id FROM users WHERE login = ? AND id != ?");
+                $stmt_check->execute([$login, $user_id]);
+                if ($stmt_check->fetch()) {
+                    $message = "Логин уже занят другим сотрудником";
+                    $msg_type = 'error';
+                } else {
+                    // Если пароль пустой - не меняем его, иначе хешируем новый
+                    if (empty($password)) {
+                        $stmt = $pdo->prepare("UPDATE users SET login = ?, fio = ?, role = ? WHERE id = ?");
+                        $stmt->execute([$login, $fio, $role, $user_id]);
+                    } else {
+                        $hash = password_hash($password, PASSWORD_BCRYPT);
+                        $stmt = $pdo->prepare("UPDATE users SET login = ?, password = ?, fio = ?, role = ? WHERE id = ?");
+                        $stmt->execute([$login, $hash, $fio, $role, $user_id]);
+                    }
+                    $message = "Данные сотрудника успешно обновлены";
+                    $msg_type = 'success';
+                }
+            } catch (PDOException $e) {
+                $message = "Ошибка БД: " . $e->getMessage();
+                $msg_type = 'error';
+            }
+        }
+    } else {
+        $message = "Заполните все обязательные поля корректно";
+        $msg_type = 'error';
+    }
+}
+
+// 4. Создание смены и назначение сотрудников
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['action'] === 'create_shift') {
+    $shift_date = $_POST['shift_date'] ?? '';
+    $start_time = $_POST['start_time'] ?? '';
+    $end_time = $_POST['end_time'] ?? '';
+    $assigned_users = $_POST['assigned_users'] ?? [];
+
+    if (empty($shift_date) || empty($start_time) || empty($end_time)) {
+        $message = "Заполните дату и время смены";
+        $msg_type = 'error';
+    } elseif (empty($assigned_users) || !is_array($assigned_users)) {
+        $message = "Назначьте хотя бы одного сотрудника";
+        $msg_type = 'error';
+    } else {
+        try {
+            $pdo->beginTransaction();
+            $stmt = $pdo->prepare("INSERT INTO shifts (shift_date, start_time, end_time, status) VALUES (?, ?, ?, 'planned')");
+            $stmt->execute([$shift_date, $start_time, $end_time]);
+            $shift_id = $pdo->lastInsertId();
+            
+            $stmt_ins = $pdo->prepare("INSERT INTO shift_assignments (shift_id, user_id) VALUES (?, ?)");
+            foreach ($assigned_users as $uid) {
+                $stmt_ins->execute([$shift_id, (int)$uid]);
+            }
+            $pdo->commit();
+            $message = "Смена №$shift_id успешно создана";
+            $msg_type = 'success';
+        } catch (PDOException $e) {
+            $pdo->rollBack();
+            $message = "Ошибка создания смены: " . $e->getMessage();
+            $msg_type = 'error';
+        }
+    }
+}
+
+// ==========================================
+// ПОЛУЧЕНИЕ ДАННЫХ
+// ==========================================
+
+$users = $pdo->query("SELECT id, login, fio, role, is_blocked, fail_attempts FROM users ORDER BY id")->fetchAll();
+$workers = $pdo->query("SELECT id, login, fio, role FROM users WHERE role IN ('Auto_mechanic', 'Autodiagnostic') AND is_blocked = 0 ORDER BY fio")->fetchAll();
+$shifts = $pdo->query("SELECT s.*,
+    (SELECT GROUP_CONCAT(u.fio SEPARATOR ', ') FROM shift_assignments sa JOIN users u ON u.id = sa.user_id WHERE sa.shift_id = s.id) AS assigned_names
+    FROM shifts s ORDER BY s.shift_date DESC, s.start_time DESC")->fetchAll();
+
+// Фильтрация заказов
+$filter_status = $_GET['status'] ?? '';
+$filter_user   = $_GET['user'] ?? '';
+$filter_date   = $_GET['date'] ?? '';
+
+$sql = "SELECT o.id, o.description, o.status, o.created_at, c.full_name AS client_name, car.model, car.number_plate, u.fio AS diag_name
+        FROM orders o
+        JOIN cars car ON o.car_id = car.id
+        JOIN clients c ON car.client_id = c.id
+        LEFT JOIN users u ON o.user_id = u.id
+        WHERE 1=1";
+$params = [];
+if (!empty($filter_status)) { $sql .= " AND o.status = ?"; $params[] = $filter_status; }
+if (!empty($filter_user))   { $sql .= " AND o.user_id = ?"; $params[] = $filter_user; }
+if (!empty($filter_date))   { $sql .= " AND DATE(o.created_at) = ?"; $params[] = $filter_date; }
+$sql .= " ORDER BY o.created_at DESC";
+
+$stmt = $pdo->prepare($sql);
+$stmt->execute($params);
+$orders = $stmt->fetchAll();
+
+$diagnosts = $pdo->query("SELECT id, fio FROM users WHERE role = 'Autodiagnostic' ORDER BY fio")->fetchAll();
+
+$role_names = [
+    'master_receiver' => 'Мастер-приёмщик',
+    'Auto_mechanic'   => 'Автомеханик',
+    'Autodiagnostic'  => 'Автодиагност',
+    'n'               => 'Не указана'
+];
+$status_names = ['new' => 'Новый', 'process' => 'В работе', 'done' => 'Завершён'];
+
+// Данные для формы редактирования (если открыта)
+$edit_user = null;
+if (isset($_GET['edit_id'])) {
+    $stmt_edit = $pdo->prepare("SELECT id, login, fio, role FROM users WHERE id = ?");
+    $stmt_edit->execute([$_GET['edit_id']]);
+    $edit_user = $stmt_edit->fetch();
+}
+?>
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <title>Панель мастера-приёмщика</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body class="dashboard-body">
+<header class="topbar">
+    <div class="topbar-logo">Автосервис · Мастер-приёмщик</div>
+    <div class="topbar-user">
+        <span><?= htmlspecialchars($_SESSION['user_login']) ?></span>
+        <a href="logout.php" class="btn-logout">Выйти</a>
+    </div>
+</header>
+
+<main class="dashboard">
+    <!-- Уведомления -->
+    <?php if ($message): ?>
+        <div class="alert <?= $msg_type ?>"><?= htmlspecialchars($message) ?></div>
+    <?php endif; ?>
+
+    <!-- Форма редактирования (появляется только при ?edit_id=X) -->
+    <?php if ($edit_user): ?>
+    <section class="card" id="edit_employee" style="border: 2px solid #3b82f6; background: #f8fafc;">
+        <h2>✏️ Редактирование: <?= htmlspecialchars($edit_user['login']) ?></h2>
+        <form method="POST" class="form-inline">
+            <input type="hidden" name="action" value="edit_user">
+            <input type="hidden" name="user_id" value="<?= $edit_user['id'] ?>">
+            <div class="form-row">
+                <input type="text" name="login" value="<?= htmlspecialchars($edit_user['login']) ?>" placeholder="Логин" required>
+                <input type="password" name="password" placeholder="Новый пароль (оставьте пустым, если не меняете)">
+                <input type="text" name="fio" value="<?= htmlspecialchars($edit_user['fio'] ?? '') ?>" placeholder="ФИО" required>
+                <select name="role" required>
+                    <option value="">— Роль —</option>
+                    <option value="master_receiver" <?= $edit_user['role'] === 'master_receiver' ? 'selected' : '' ?>>Мастер-приёмщик</option>
+                    <option value="Auto_mechanic" <?= $edit_user['role'] === 'Auto_mechanic' ? 'selected' : '' ?>>Автомеханик</option>
+                    <option value="Autodiagnostic" <?= $edit_user['role'] === 'Autodiagnostic' ? 'selected' : '' ?>>Автодиагност</option>
+                </select>
+                <button type="submit" class="btn btn-primary">💾 Сохранить</button>
+                <a href="dashboard.php" class="btn btn-secondary">❌ Отмена</a>
+            </div>
+        </form>
+    </section>
+    <?php endif; ?>
+
+    <!-- ============ ВКЛАДКА: СОТРУДНИКИ ============ -->
+    <section class="card" id="employees">
+        <h2>👥 Сотрудники</h2>
+        <form method="POST" class="form-inline">
+            <input type="hidden" name="action" value="add_user">
+            <div class="form-row">
+                <input type="text" name="login" placeholder="Логин" required>
+                <input type="password" name="password" placeholder="Пароль" required>
+                <input type="text" name="fio" placeholder="ФИО (Иванов Иван Иванович)" required>
+                <select name="role" required>
+                    <option value="">— Роль —</option>
+                    <option value="master_receiver">Мастер-приёмщик</option>
+                    <option value="Auto_mechanic">Автомеханик</option>
+                    <option value="Autodiagnostic">Автодиагност</option>
+                </select>
+                <button type="submit" class="btn btn-primary">➕ Добавить</button>
+            </div>
+        </form>
+        <table class="data-table">
+            <thead>
+                <tr><th>ID</th><th>Логин</th><th>ФИО</th><th>Роль</th><th>Статус</th><th>Действие</th></tr>
+            </thead>
+            <tbody>
+                <?php foreach ($users as $u): ?>
+                <tr>
+                    <td><?= $u['id'] ?></td>
+                    <td><?= htmlspecialchars($u['login']) ?></td>
+                    <td><?= htmlspecialchars($u['fio'] ?? '—') ?></td>
+                    <td><?= $role_names[$u['role']] ?? $u['role'] ?></td>
+                    <td>
+                        <span class="badge <?= $u['is_blocked'] ? 'badge-danger' : 'badge-ok' ?>">
+                            <?= $u['is_blocked'] ? 'Заблокирован' : 'Активен' ?>
+                        </span>
+                    </td>
+                    <td>
+                        <?php if ($u['id'] != $_SESSION['user_id']): ?>
+                            <a href="?edit_id=<?= $u['id'] ?>" class="btn btn-small btn-primary">✏️ Изменить</a>
+                            <form method="POST" style="display:inline" onsubmit="return confirm('Вы уверены, что хотите удалить этого сотрудника? Данные будут утеряны.');">
+                                <input type="hidden" name="action" value="delete_user">
+                                <input type="hidden" name="user_id" value="<?= $u['id'] ?>">
+                                <button type="submit" class="btn btn-small btn-danger" style="margin-left:5px;">🗑 Удалить</button>
+                            </form>
+                        <?php else: ?>
+                            <span class="muted">— это вы —</span>
+                        <?php endif; ?>
+                    </td>
+                </tr>
+                <?php endforeach; ?>
+            </tbody>
+        </table>
+    </section>
+
+    <!-- ============ ВКЛАДКА: СМЕНЫ ============ -->
+    <section class="card" id="shifts">
+        <h2>📅 Смены</h2>
+        <form method="POST" class="form-inline">
+            <input type="hidden" name="action" value="create_shift">
+            <div class="form-row">
+                <input type="date" name="shift_date" required>
+                <input type="time" name="start_time" required>
+                <input type="time" name="end_time" required>
+                <select name="assigned_users[]" multiple required size="1" style="min-width:220px">
+                    <?php foreach ($workers as $w): ?>
+                        <option value="<?= $w['id'] ?>">
+                            <?= htmlspecialchars($w['fio'] ?? $w['login']) ?> (<?= $role_names[$w['role']] ?>)
+                        </option>
+                    <?php endforeach; ?>
+                </select>
+                <button type="submit" class="btn btn-primary">➕ Создать смену</button>
+            </div>
+            <small class="hint">Для выбора нескольких сотрудников удерживайте Ctrl (Cmd на Mac)</small>
+        </form>
+        <table class="data-table">
+            <thead>
+                <tr><th>ID</th><th>Дата</th><th>Начало</th><th>Конец</th><th>Статус</th><th>Сотрудники</th></tr>
+            </thead>
+            <tbody>
+                <?php foreach ($shifts as $s): ?>
+                <tr>
+                    <td><?= $s['id'] ?></td>
+                    <td><?= date('d.m.Y', strtotime($s['shift_date'])) ?></td>
+                    <td><?= substr($s['start_time'],0,5) ?></td>
+                    <td><?= substr($s['end_time'],0,5) ?></td>
+                    <td><span class="badge badge-info"><?= $s['status'] ?></span></td>
+                    <td><?= htmlspecialchars($s['assigned_names'] ?? '—') ?></td>
+                </tr>
+                <?php endforeach; ?>
+                <?php if (empty($shifts)): ?>
+                    <tr><td colspan="6" class="muted text-center">Смен пока нет</td></tr>
+                <?php endif; ?>
+            </tbody>
+        </table>
+    </section>
+
+    <a href="orders_cost.php" class="btn btn-primary" style="margin-left:10px;">📊 Посмотреть стоимость заказов</a>
+
+    <!-- ============ ВКЛАДКА: ЗАКАЗЫ ============ -->
+    <section class="card" id="orders">
+        <h2>📦 Все заказы</h2>
+        <form method="GET" class="form-inline filter-form">
+            <div class="form-row">
+                <select name="status">
+                    <option value="">Все статусы</option>
+                    <?php foreach ($status_names as $k => $v): ?>
+                        <option value="<?= $k ?>" <?= $filter_status===$k?'selected':'' ?>><?= $v ?></option>
+                    <?php endforeach; ?>
+                </select>
+                <select name="user">
+                    <option value="">Все диагносты</option>
+                    <?php foreach ($diagnosts as $d): ?>
+                        <option value="<?= $d['id'] ?>" <?= $filter_user==$d['id']?'selected':'' ?>>
+                            <?= htmlspecialchars($d['fio'] ?? $d['id']) ?>
+                        </option>
+                    <?php endforeach; ?>
+                </select>
+                <input type="date" name="date" value="<?= htmlspecialchars($filter_date) ?>">
+                <button type="submit" class="btn btn-primary">🔍 Фильтр</button>
+                <a href="dashboard.php#orders" class="btn btn-secondary">🔄 Сбросить</a>
+            </div>
+        </form>
+        <table class="data-table">
+            <thead>
+                <tr><th>№</th><th>Дата</th><th>Клиент</th><th>Авто</th><th>Диагност</th><th>Описание</th><th>Статус</th></tr>
+            </thead>
+            <tbody>
+                <?php foreach ($orders as $o): ?>
+                <tr>
+                    <td><?= $o['id'] ?></td>
+                    <td><?= date('d.m.Y H:i', strtotime($o['created_at'])) ?></td>
+                    <td><?= htmlspecialchars($o['client_name']) ?></td>
+                    <td><?= htmlspecialchars($o['model'] . ' ' . $o['number_plate']) ?></td>
+                    <td><?= htmlspecialchars($o['diag_name'] ?? '—') ?></td>
+                    <td><?= htmlspecialchars(mb_strimwidth($o['description'], 0, 60, '...')) ?></td>
+                    <td><span class="badge badge-status-<?= $o['status'] ?>"><?= $status_names[$o['status']] ?? $o['status'] ?></span></td>
+                </tr>
+                <?php endforeach; ?>
+                <?php if (empty($orders)): ?>
+                    <tr><td colspan="7" class="muted text-center">Заказы не найдены</td></tr>
+                <?php endif; ?>
+            </tbody>
+        </table>
+    </section>
+</main>
+</body>
+</html>
+
+================================================================================
+FILE: debug.php
+SIZE: 757 bytes
+================================================================================
+
+<?php
+ini_set('display_errors', 1);
+ini_set('display_startup_errors', 1);
+error_reporting(E_ALL);
+
+echo "Шаг 1: PHP работает<br>";
+
+echo "Шаг 2: Пробуем session_start... ";
+session_start();
+echo "ОК<br>";
+
+echo "Шаг 3: Пробуем подключить bd.php... ";
+try {
+    require 'bd.php';
+    echo "ОК<br>";
+} catch (Exception $e) {
+    echo "ОШИБКА: " . $e->getMessage() . "<br>";
+}
+
+echo "Шаг 4: Проверяем PDO... ";
+if (isset($pdo)) {
+    echo "PDO объект есть<br>";
+} else {
+    echo "PDO объекта НЕТ<br>";
+}
+
+echo "Шаг 5: Session user_id = ";
+var_dump($_SESSION['user_id'] ?? null);
+echo "<br>";
+
+echo "ГОТОВО. Всё работает.";
+?>
+
+================================================================================
+FILE: diagnostic.php
+SIZE: 12092 bytes
+================================================================================
+
+<?php
+session_start();
+require 'bd.php';
+
+// Проверка роли
+if (!isset($_SESSION['user_id']) || $_SESSION['user_role'] !== 'Autodiagnostic') {
+    header('Location: index.php');
+    exit;
+}
+
+$message = '';
+$msg_type = '';
+
+// ============ СОЗДАНИЕ НОВОГО ЗАКАЗА ============
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['action'] === 'create_order') {
+    $car_id = (int)($_POST['car_id'] ?? 0);
+    $description = trim($_POST['description'] ?? '');
+    $parts = $_POST['parts'] ?? [];      // массив id запчастей
+    $quantities = $_POST['quantity'] ?? []; // массив количеств
+
+    if ($car_id <= 0 || empty($description)) {
+        $message = "Выберите автомобиль и опишите повреждения";
+        $msg_type = 'error';
+    } else {
+        try {
+            $pdo->beginTransaction();
+
+            // Находим текущую активную смену диагноста
+            $stmt = $pdo->prepare("
+                SELECT sa.shift_id 
+                FROM shift_assignments sa
+                JOIN shifts s ON s.id = sa.shift_id
+                WHERE sa.user_id = ? AND s.status IN ('planned','active')
+                ORDER BY s.shift_date DESC, s.start_time DESC
+                LIMIT 1
+            ");
+            $stmt->execute([$_SESSION['user_id']]);
+            $shift = $stmt->fetch(PDO::FETCH_ASSOC);
+            $shift_id = $shift ? $shift['shift_id'] : null;
+
+            // Создаём заказ (статус "new" = только что создан)
+            $stmt = $pdo->prepare("
+                INSERT INTO orders (car_id, user_id, shift_id, description, status, created_at)
+                VALUES (?, ?, ?, ?, 'new', NOW())
+            ");
+            $stmt->execute([$car_id, $_SESSION['user_id'], $shift_id, $description]);
+            $order_id = $pdo->lastInsertId();
+
+            // Добавляем запчасти
+            if (!empty($parts) && is_array($parts)) {
+                $stmt_part = $pdo->prepare("INSERT INTO order_parts (order_id, part_id, quantity) VALUES (?, ?, ?)");
+                foreach ($parts as $i => $part_id) {
+                    $qty = max(1, (int)($quantities[$i] ?? 1));
+                    $stmt_part->execute([$order_id, (int)$part_id, $qty]);
+                }
+            }
+
+            $pdo->commit();
+            $message = "Заказ №$order_id успешно создан";
+            $msg_type = 'success';
+        } catch (PDOException $e) {
+            $pdo->rollBack();
+            $message = "Ошибка: " . $e->getMessage();
+            $msg_type = 'error';
+        }
+    }
+}
+
+// ============ СМЕНА СТАТУСА ЗАКАЗА ============
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['action'] === 'update_status') {
+    $order_id = (int)($_POST['order_id'] ?? 0);
+    $new_status = $_POST['new_status'] ?? '';
+
+    // Разрешённые переходы для диагноста: new → accepted, accepted → paid
+    $allowed = [
+        'new'      => 'accepted',
+        'accepted' => 'paid'
+    ];
+
+    if ($order_id > 0 && isset($allowed[$new_status])) {
+        $stmt = $pdo->prepare("UPDATE orders SET status = ? WHERE id = ? AND user_id = ?");
+        $stmt->execute([$new_status, $order_id, $_SESSION['user_id']]);
+        $status_name = $new_status === 'accepted' ? 'Принят' : 'Оплачен';
+        $message = "Статус заказа №$order_id изменён на «$status_name»";
+        $msg_type = 'success';
+    } else {
+        $message = "Недопустимое действие";
+        $msg_type = 'error';
+    }
+}
+
+// ============ ПОЛУЧЕНИЕ ДАННЫХ ============
+// Все автомобили (для формы создания заказа)
+$cars = $pdo->query("
+    SELECT c.id, c.model, c.number_plate, cl.full_name 
+    FROM cars c
+    JOIN clients cl ON cl.id = c.client_id
+    ORDER BY cl.full_name, c.model
+")->fetchAll();
+
+// Все запчасти
+$parts = $pdo->query("SELECT id, name, price FROM parts ORDER BY name")->fetchAll();
+
+// Мои заказы (все, что создал.diagност)
+$stmt = $pdo->prepare("
+    SELECT o.*, c.full_name AS client_name, car.model, car.number_plate,
+    (SELECT GROUP_CONCAT(CONCAT(p.name, ' x', op.quantity) SEPARATOR ', ')
+     FROM order_parts op JOIN parts p ON p.id = op.part_id
+     WHERE op.order_id = o.id) AS parts_list,
+    (SELECT SUM(op.quantity * p.price)
+     FROM order_parts op JOIN parts p ON p.id = op.part_id
+     WHERE op.order_id = o.id) AS total_cost
+    FROM orders o
+    JOIN cars car ON car.id = o.car_id
+    JOIN clients c ON c.id = car.client_id
+    WHERE o.user_id = ?
+    ORDER BY o.created_at DESC
+");
+$stmt->execute([$_SESSION['user_id']]);
+$orders = $stmt->fetchAll();
+
+$status_names = [
+    'new'      => 'Новый',
+    'accepted' => 'Принят',
+    'paid'     => 'Оплачен',
+    'process'  => 'В работе',
+    'done'     => 'Готов'
+];
+?>
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Автодиагност</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body class="diag-body">
+
+<header class="diag-header">
+    <div class="diag-logo">Автосервис <span>• Диагност</span></div>
+    <div class="diag-user">
+        <span><?= htmlspecialchars($_SESSION['user_login']) ?></span>
+        <a href="logout.php" class="diag-btn-logout">Выйти</a>
+    </div>
+</header>
+
+<main class="diag-main">
+    <?php if (!empty($_SESSION['auth_message'])): ?>
+<div class="mech-alert success"><?= htmlspecialchars($_SESSION['auth_message']) ?></div>
+<?php unset($_SESSION['auth_message']); ?>
+<?php endif; ?>
+
+    <?php if ($message): ?>
+        <div class="diag-alert <?= $msg_type ?>"><?= htmlspecialchars($message) ?></div>
+    <?php endif; ?>
+
+    <!-- ============ ФОРМА СОЗДАНИЯ ЗАКАЗА ============ -->
+    <section class="diag-section">
+        <h2 class="diag-title">Новый заказ</h2>
+        <form method="POST" class="diag-form">
+            <input type="hidden" name="action" value="create_order">
+
+            <div class="diag-form-grid">
+                <label class="diag-label">
+                    Автомобиль
+                    <select name="car_id" required>
+                        <option value="">— выберите —</option>
+                        <?php foreach ($cars as $car): ?>
+                            <option value="<?= $car['id'] ?>">
+                                <?= htmlspecialchars($car['full_name']) ?> · 
+                                <?= htmlspecialchars($car['model']) ?> 
+                                (<?= htmlspecialchars($car['number_plate']) ?>)
+                            </option>
+                        <?php endforeach; ?>
+                    </select>
+                </label>
+
+                <label class="diag-label diag-full">
+                    Описание повреждений
+                    <textarea name="description" rows="3" required placeholder="Например: стук в передней подвеске, скол на бампере..."></textarea>
+                </label>
+            </div>
+
+            <h3 class="diag-subtitle">Запчасти и материалы</h3>
+            <div class="diag-parts-list">
+                <?php foreach ($parts as $p): ?>
+                    <label class="diag-part-item">
+                        <input type="checkbox" name="parts[]" value="<?= $p['id'] ?>">
+                        <span class="diag-part-name"><?= htmlspecialchars($p['name']) ?></span>
+                        <span class="diag-part-price"><?= number_format($p['price'], 0, '.', ' ') ?> ₽</span>
+                        <input type="number" name="quantity[]" min="1" value="1" class="diag-part-qty" title="Количество">
+                    </label>
+                <?php endforeach; ?>
+            </div>
+
+            <button type="submit" class="diag-btn diag-btn-primary">Создать заказ</button>
+        </form>
+    </section>
+
+    <!-- ============ СПИСОК МОИХ ЗАКАЗОВ ============ -->
+    <section class="diag-section">
+        <h2 class="diag-title">Мои заказы</h2>
+
+        <?php if (empty($orders)): ?>
+            <div class="diag-empty">Заказов пока нет</div>
+        <?php else: ?>
+            <div class="diag-orders">
+                <?php foreach ($orders as $o): ?>
+                    <article class="diag-card diag-status-<?= $o['status'] ?>">
+                        <header class="diag-card-head">
+                            <span class="diag-order-num">№<?= $o['id'] ?></span>
+                            <span class="diag-badge diag-badge-<?= $o['status'] ?>">
+                                <?= $status_names[$o['status']] ?? $o['status'] ?>
+                            </span>
+                        </header>
+
+                        <div class="diag-card-body">
+                            <div class="diag-client"><?= htmlspecialchars($o['client_name']) ?></div>
+                            <div class="diag-car">
+                                <?= htmlspecialchars($o['model']) ?> · 
+                                <code><?= htmlspecialchars($o['number_plate']) ?></code>
+                            </div>
+                            <p class="diag-desc"><?= htmlspecialchars($o['description']) ?></p>
+
+                            <?php if (!empty($o['parts_list'])): ?>
+                                <div class="diag-parts">
+                                    <strong>Запчасти:</strong> <?= htmlspecialchars($o['parts_list']) ?>
+                                </div>
+                                <div class="diag-cost">
+                                    Итого: <strong><?= number_format($o['total_cost'], 2, '.', ' ') ?> ₽</strong>
+                                </div>
+                            <?php endif; ?>
+
+                            <div class="diag-date"><?= date('d.m.Y H:i', strtotime($o['created_at'])) ?></div>
+                        </div>
+
+                        <footer class="diag-card-foot">
+                            <?php if ($o['status'] === 'new'): ?>
+                                <form method="POST">
+                                    <input type="hidden" name="action" value="update_status">
+                                    <input type="hidden" name="order_id" value="<?= $o['id'] ?>">
+                                    <input type="hidden" name="new_status" value="accepted">
+                                    <button class="diag-btn diag-btn-accept">Принять в работу</button>
+                                </form>
+                            <?php elseif ($o['status'] === 'accepted'): ?>
+                                <form method="POST">
+                                    <input type="hidden" name="action" value="update_status">
+                                    <input type="hidden" name="order_id" value="<?= $o['id'] ?>">
+                                    <input type="hidden" name="new_status" value="paid">
+                                    <button class="diag-btn diag-btn-pay">Отметить оплату</button>
+                                </form>
+                            <?php else: ?>
+                                <span class="diag-finished">Обработан</span>
+                            <?php endif; ?>
+                        </footer>
+                    </article>
+                <?php endforeach; ?>
+            </div>
+        <?php endif; ?>
+    </section>
+
+</main>
+</body>
+</html>
+
+================================================================================
+FILE: index.php
+SIZE: 9236 bytes
+================================================================================
+
+<?php
+session_start();
+require 'bd.php';
+
+$message = '';
+$is_blocked = false;
+
+// Обработка отправки формы
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    $login = trim($_POST['login'] ?? '');
+    $password = $_POST['password'] ?? '';
+    $captcha_valid = isset($_POST['captcha_valid']) && $_POST['captcha_valid'] == 1;
+
+    if (empty($login) || empty($password)) {
+        $message = "Поля Логин и Пароль обязательны для заполнения.";
+    } else {
+        $stmt = $pdo->prepare("SELECT * FROM users WHERE login = ?");
+        $stmt->execute([$login]);
+        $user = $stmt->fetch(PDO::FETCH_ASSOC);
+
+        if (!$user) {
+            $message = "Вы ввели неверный логин или пароль. Пожалуйста проверьте ещё раз введенные данные";
+        } elseif ($user['is_blocked'] == 1) {
+            $message = "Вы заблокированы. Обратитесь к администратору";
+            $is_blocked = true;
+        } else {
+            $password_correct = password_verify($password, $user['password']);
+            
+            // Проверяем пароль И капчу
+            if ($password_correct && $captcha_valid) {
+    $_SESSION['user_id'] = $user['id'];
+    $_SESSION['user_role'] = $user['role'];
+    $_SESSION['user_login'] = $user['login'];
+    
+    // ✅ ДОБАВИТЬ ЭТУ СТРОКУ:
+    $_SESSION['auth_message'] = "Вы успешно авторизовались";
+    
+    // Сбрасываем счетчик неудачных попыток
+    $stmt = $pdo->prepare("UPDATE users SET fail_attempts = 0 WHERE id = ?");
+    $stmt->execute([$user['id']]);
+    
+    // Редирект в зависимости от роли
+    if ($user['role'] === 'master_receiver') {
+        header('Location: dashboard.php');
+    } elseif ($user['role'] === 'Auto_mechanic') {
+        header('Location: mechanic.php');
+    } elseif ($user['role'] === 'Autodiagnostic') {
+        header('Location: diagnostic.php');
+    } else {
+        $message = "Роль пользователя не определена. Обратитесь к администратору.";
+    }
+    exit;
+            } else {
+                // Неудача (неверный пароль или капча)
+                $new_fails = $user['fail_attempts'] + 1;
+                if ($new_fails >= 3) {
+                    // Блокируем учетную запись
+                    $stmt = $pdo->prepare("UPDATE users SET is_blocked = 1, fail_attempts = ? WHERE id = ?");
+                    $stmt->execute([$new_fails, $user['id']]);
+                    $message = "Вы заблокированы. Обратитесь к администратору";
+                    $is_blocked = true;
+                } else {
+                    // Увеличиваем счетчик попыток
+                    $stmt = $pdo->prepare("UPDATE users SET fail_attempts = ? WHERE id = ?");
+                    $stmt->execute([$new_fails, $user['id']]);
+                    $message = "Вы ввели неверный логин или пароль. Пожалуйста проверьте ещё раз введенные данные";
+                }
+            }
+        }
+    }
+}
+
+// Перемешиваем картинки для капчи, чтобы они были в случайном порядке
+$captcha_images = [1, 2, 3, 4];
+shuffle($captcha_images);
+?>
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Авторизация</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <div class="login-container">
+        <h2>Вход в систему</h2>
+        
+        <?php if ($message): ?>
+            <div class="message <?= $is_blocked ? 'blocked' : 'error' ?>">
+                <?= htmlspecialchars($message) ?>
+            </div>
+        <?php endif; ?>
+
+        <?php if (!$is_blocked): ?>
+        <form method="POST" action="">
+            <div class="form-group">
+                <label for="login">Логин:</label>
+                <input type="text" id="login" name="login" required>
+            </div>
+            <div class="form-group">
+                <label for="password">Пароль:</label>
+                <input type="password" id="password" name="password" required>
+            </div>
+            
+            <div class="captcha-container">
+                <h3>Капча: Соберите изображение, перетащив фрагменты в правильном порядке (1, 2, 3, 4)</h3>
+                <!-- Целевые слоты (2x2 сетка) -->
+                <div id="captcha-target">
+                    <div class="captcha-row">
+                        <div class="captcha-slot" data-slot="1"></div>
+                        <div class="captcha-slot" data-slot="2"></div>
+                    </div>
+                    <div class="captcha-row">
+                        <div class="captcha-slot" data-slot="3"></div>
+                        <div class="captcha-slot" data-slot="4"></div>
+                    </div>
+                </div>
+                <!-- Исходные картинки (снизу, в рандомном порядке) -->
+                <div id="captcha-source">
+                    <?php foreach ($captcha_images as $img): ?>
+                        <img src="<?= $img ?>.png" class="captcha-piece" draggable="true" data-id="<?= $img ?>" alt="Fragment <?= $img ?>">
+                    <?php endforeach; ?>
+                </div>
+                <input type="hidden" name="captcha_valid" id="captcha_valid" value="0">
+            </div>
+
+            <button type="submit" class="btn-login">Войти</button>
+        </form>
+        <?php endif; ?>
+    </div>
+
+    <script>
+        let draggedItem = null;
+
+        // События для перетаскиваемых картинок
+        document.querySelectorAll('.captcha-piece').forEach(item => {
+            item.addEventListener('dragstart', function(e) {
+                draggedItem = this;
+                setTimeout(() => this.classList.add('hide'), 0);
+            });
+            item.addEventListener('dragend', function(e) {
+                setTimeout(() => this.classList.remove('hide'), 0);
+                draggedItem = null;
+                checkCaptcha();
+            });
+        });
+
+        // События для целевых слотов
+        document.querySelectorAll('.captcha-slot').forEach(slot => {
+            slot.addEventListener('dragover', function(e) {
+                e.preventDefault();
+                this.classList.add('hovered');
+            });
+            slot.addEventListener('dragleave', function(e) {
+                this.classList.remove('hovered');
+            });
+            slot.addEventListener('drop', function(e) {
+                e.preventDefault();
+                this.classList.remove('hovered');
+                // Если слот уже занят, возвращаем старую картинку вниз
+                if(this.children.length > 0) {
+                    document.getElementById('captcha-source').appendChild(this.children[0]);
+                }
+                this.appendChild(draggedItem);
+                checkCaptcha();
+            });
+        });
+
+        // Возврат картинок в исходную область
+        const sourceContainer = document.getElementById('captcha-source');
+        sourceContainer.addEventListener('dragover', e => e.preventDefault());
+        sourceContainer.addEventListener('drop', function(e) {
+            e.preventDefault();
+            if(draggedItem) {
+                this.appendChild(draggedItem);
+                checkCaptcha();
+            }
+        });
+
+        // Проверка правильности сборки капчи
+        function checkCaptcha() {
+            let slots = document.querySelectorAll('.captcha-slot');
+            let passed = true;
+            let filled = 0;
+            
+            slots.forEach((slot, index) => {
+                if(slot.children.length > 0) {
+                    filled++;
+                    let imgId = slot.children[0].getAttribute('data-id');
+                    // Проверяем, что в слоте 1 лежит картинка 1, в слоте 2 - картинка 2 и т.д.
+                    if(imgId != (index + 1)) {
+                        passed = false;
+                    }
+                } else {
+                    passed = false;
+                }
+            });
+            
+            // Если все 4 слота заполнены и порядок верный, капча пройдена
+            document.getElementById('captcha_valid').value = (filled === 4 && passed) ? 1 : 0;
+        }
+    </script>
+</body>
+</html>
+
+================================================================================
+FILE: logout.php
+SIZE: 82 bytes
+================================================================================
+
+<?php
+session_start();
+session_destroy();
+header('Location: index.php');
+exit;
+
+================================================================================
+FILE: mechanic.php
+SIZE: 6422 bytes
+================================================================================
+
+<?php
+session_start();
+require 'bd.php';
+
+// Проверка роли: доступ только для автомеханика
+if (!isset($_SESSION['user_id']) || $_SESSION['user_role'] !== 'Auto_mechanic') {
+    header('Location: index.php');
+    exit;
+}
+
+$message = '';
+$msg_type = '';
+
+// Обработка изменения статуса заказа
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['action'] === 'update_status') {
+    $order_id = (int)($_POST['order_id'] ?? 0);
+    $new_status = $_POST['new_status'] ?? '';
+
+    // Разрешаем переход только в process или done
+    if ($order_id > 0 && in_array($new_status, ['process', 'done'])) {
+        try {
+            // Обновляем статус, проверяя, что заказ действительно из смены этого механика
+            $stmt = $pdo->prepare("
+                UPDATE orders o
+                JOIN shift_assignments sa ON o.shift_id = sa.shift_id
+                SET o.status = ?
+                WHERE o.id = ? AND sa.user_id = ?
+            ");
+            $stmt->execute([$new_status, $order_id, $_SESSION['user_id']]);
+            
+            $status_name = $new_status === 'process' ? 'Готовится' : 'Готов';
+            $message = "Статус заказа №{$order_id} изменен на «{$status_name}»";
+            $msg_type = 'success';
+        } catch (PDOException $e) {
+            $message = "Ошибка обновления: " . $e->getMessage();
+            $msg_type = 'error';
+        }
+    }
+}
+
+// Получение заказов для смен, в которых назначен данный механик
+$stmt = $pdo->prepare("
+    SELECT DISTINCT o.id, c.full_name, car.model, car.number_plate, o.description, o.status, o.created_at
+    FROM orders o
+    JOIN shift_assignments sa ON o.shift_id = sa.shift_id
+    JOIN cars car ON o.car_id = car.id
+    JOIN clients c ON car.client_id = c.id
+    WHERE sa.user_id = ?
+    ORDER BY 
+        CASE o.status 
+            WHEN 'new' THEN 1 
+            WHEN 'process' THEN 2 
+            WHEN 'done' THEN 3 
+        END,
+        o.created_at DESC
+");
+$stmt->execute([$_SESSION['user_id']]);
+$orders = $stmt->fetchAll();
+
+$status_map = [
+    'new' => 'Новый', 
+    'process' => 'Готовится', 
+    'done' => 'Готов'
+];
+?>
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Рабочее место автомеханика</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body class="mech-body">
+
+    <header class="mech-header">
+        <div class="mech-logo">Автосервис <span>• Механик</span></div>
+        <div class="mech-user">
+            <span><?= htmlspecialchars($_SESSION['user_login']) ?></span>
+            <a href="logout.php" class="btn-logout">Выйти</a>
+        </div>
+    </header>
+
+    <main class="mech-main">
+<?php if (!empty($_SESSION['auth_message'])): ?>
+<div class="mech-alert success"><?= htmlspecialchars($_SESSION['auth_message']) ?></div>
+<?php unset($_SESSION['auth_message']); ?>
+<?php endif; ?>
+        <?php if ($message): ?>
+            <div class="mech-alert <?= $msg_type ?>"><?= htmlspecialchars($message) ?></div>
+        <?php endif; ?>
+
+        <h1 class="mech-title">Мои задачи на смену</h1>
+
+        <?php if (empty($orders)): ?>
+            <div class="mech-empty">
+                <p>На вашу смену пока не назначено заказов.</p>
+            </div>
+        <?php else: ?>
+            <div class="mech-grid">
+                <?php foreach ($orders as $o): ?>
+                    <div class="mech-card status-<?= $o['status'] ?>">
+                        <div class="mech-card-header">
+                            <span class="mech-order-id">Заказ №<?= $o['id'] ?></span>
+                            <span class="mech-badge badge-<?= $o['status'] ?>"><?= $status_map[$o['status']] ?></span>
+                        </div>
+                        
+                        <div class="mech-card-body">
+                            <h3 class="mech-client"><?= htmlspecialchars($o['full_name']) ?></h3>
+                            <p class="mech-car"><?= htmlspecialchars($o['model']) ?> <span class="mech-plate"><?= htmlspecialchars($o['number_plate']) ?></span></p>
+                            <p class="mech-desc"><?= htmlspecialchars($o['description']) ?></p>
+                            <p class="mech-date"><?= date('d.m.Y H:i', strtotime($o['created_at'])) ?></p>
+                        </div>
+
+                        <div class="mech-card-footer">
+                            <?php if ($o['status'] === 'new'): ?>
+                                <form method="POST" class="mech-form">
+                                    <input type="hidden" name="action" value="update_status">
+                                    <input type="hidden" name="order_id" value="<?= $o['id'] ?>">
+                                    <input type="hidden" name="new_status" value="process">
+                                    <button type="submit" class="mech-btn btn-primary">Взять в работу</button>
+                                </form>
+                            <?php elseif ($o['status'] === 'process'): ?>
+                                <form method="POST" class="mech-form">
+                                    <input type="hidden" name="action" value="update_status">
+                                    <input type="hidden" name="order_id" value="<?= $o['id'] ?>">
+                                    <input type="hidden" name="new_status" value="done">
+                                    <button type="submit" class="mech-btn btn-success">Заказ готов</button>
+                                </form>
+                            <?php else: ?>
+                                <span class="mech-completed">Завершено</span>
+                            <?php endif; ?>
+                        </div>
+                    </div>
+                <?php endforeach; ?>
+            </div>
+        <?php endif; ?>
+    </main>
+
+</body>
+</html>
+
+================================================================================
+FILE: orders_cost.php
+SIZE: 4198 bytes
+================================================================================
+
+<?php
+session_start();
+require 'bd.php';
+
+// Проверка авторизации
+if (!isset($_SESSION['user_id'])) {
+    header('Location: index.php');
+    exit;
+}
+
+// Запрос к VIEW (вместо сложного JOIN)
+$orders = $pdo->query("SELECT * FROM order_costs ORDER BY order_id")->fetchAll();
+$total_sum = array_sum(array_column($orders, 'total_cost'));
+?>
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <title>Стоимость заказов</title>
+    <link rel="stylesheet" href="style.css">
+    <style>
+        .cost-container {
+            max-width: 1200px;
+            margin: 20px auto;
+            padding: 20px;
+            background: #fff;
+            border-radius: 8px;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.1);
+        }
+        .cost-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 20px;
+            padding-bottom: 15px;
+            border-bottom: 2px solid #007bff;
+        }
+        .cost-header h2 { margin: 0; color: #333; }
+        .total-sum {
+            font-size: 18px;
+            font-weight: bold;
+            color: #28a745;
+            background: #d4edda;
+            padding: 10px 20px;
+            border-radius: 6px;
+        }
+        .cost-table {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 14px;
+        }
+        .cost-table th, .cost-table td {
+            padding: 12px;
+            text-align: left;
+            border-bottom: 1px solid #eee;
+        }
+        .cost-table th {
+            background: #f8f9fa;
+            color: #495057;
+            font-weight: 600;
+            text-transform: uppercase;
+            font-size: 12px;
+        }
+        .cost-value {
+            font-weight: bold;
+            color: #007bff;
+            font-size: 16px;
+        }
+        .back-link {
+            display: inline-block;
+            margin-top: 20px;
+            padding: 10px 20px;
+            background: #6c757d;
+            color: #fff;
+            text-decoration: none;
+            border-radius: 4px;
+        }
+        .back-link:hover { background: #5a6268; }
+    </style>
+</head>
+<body>
+    <div class="cost-container">
+        <div class="cost-header">
+            <h2> Стоимость заказов</h2>
+            <div class="total-sum">
+                Итого: <?= number_format($total_sum, 2, '.', ' ') ?> ₽
+            </div>
+        </div>
+
+        <?php if (empty($orders)): ?>
+            <p style="text-align:center; color:#6c757d;">Заказы не найдены</p>
+        <?php else: ?>
+            <table class="cost-table">
+                <thead>
+                    <tr>
+                        <th>№ Заказа</th>
+                        <th>Клиент</th>
+                        <th>Автомобиль</th>
+                        <th>Гос. номер</th>
+                        <th>Кол-во позиций</th>
+                        <th>Стоимость</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <?php foreach ($orders as $order): ?>
+                        <tr>
+                            <td><strong>#<?= $order['order_id'] ?></strong></td>
+                            <td><?= htmlspecialchars($order['client_name']) ?></td>
+                            <td><?= htmlspecialchars($order['car_model']) ?></td>
+                            <td><code><?= htmlspecialchars($order['car_number']) ?></code></td>
+                            <td><?= $order['parts_count'] ?> шт.</td>
+                            <td class="cost-value">
+                                <?= number_format($order['total_cost'], 2, '.', ' ') ?> ₽
+                            </td>
+                        </tr>
+                    <?php endforeach; ?>
+                </tbody>
+            </table>
+        <?php endif; ?>
+
+        <a href="dashboard.php" class="back-link">← Вернуться в панель</a>
+    </div>
+</body>
+</html>
+
+================================================================================
+FILE: style.css
+SIZE: 22548 bytes
+================================================================================
+
+body {
+    /* Принудительное сглаживание шрифтов как в macOS/Linux */
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+    
+    /* Используем системные шрифты для лучшей интеграции с ОС */
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+}
+
+/* Делаем заголовки чуть более строгими и современными */
+h1, h2, h3, h4, h5, h6 {
+    font-weight: 600; /* Вместо стандартного bold (700) */
+    letter-spacing: -0.02em; /* Чуть плотнее для современного вида */
+}
+
+/* Убираем стандартные синие обводки при фокусе, заменяя на аккуратные */
+input:focus, select:focus, textarea:focus, button:focus {
+    outline: none;
+    box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.3); /* Мягкое голубое свечение */
+    border-color: #3b82f6;
+}
+
+/* Стили для успешных сообщений (если вдруг не подхватились) */
+.alert.success, .mech-alert.success, .diag-alert.success {
+    background-color: #d1fae5;
+    color: #065f46;
+    border: 1px solid #a7f3d0;
+    padding: 12px 16px;
+    border-radius: 8px;
+    margin-bottom: 20px;
+    font-size: 14px;
+    font-weight: 500;
+
+    
+/* Базовые сбросы и стили тела */
+* {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+}
+
+body {
+    font-family: Arial, sans-serif;
+    background-color: #f4f4f9;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    min-height: 100vh;
+    padding: 20px;
+}
+
+/* Контейнер авторизации */
+.login-container {
+    background: #fff;
+    padding: 30px;
+    border-radius: 8px;
+    box-shadow: 0 4px 10px rgba(0,0,0,0.1);
+    width: 100%;
+    max-width: 500px;
+}
+
+h2 {
+    text-align: center;
+    margin-bottom: 20px;
+    color: #333;
+}
+
+/* Сообщения (ошибки, успех, блокировка) */
+.message {
+    padding: 12px;
+    margin-bottom: 20px;
+    border-radius: 4px;
+    text-align: center;
+    font-weight: bold;
+    font-size: 14px;
+}
+
+.message.error {
+    background-color: #f8d7da;
+    color: #721c24;
+    border: 1px solid #f5c6cb;
+}
+
+.message.success {
+    background-color: #d4edda;
+    color: #155724;
+    border: 1px solid #c3e6cb;
+}
+
+.message.blocked {
+    background-color: #fff3cd;
+    color: #856404;
+    border: 1px solid #ffeeba;
+}
+
+/* Поля ввода */
+.form-group {
+    margin-bottom: 15px;
+}
+
+.form-group label {
+    display: block;
+    margin-bottom: 5px;
+    color: #555;
+    font-weight: bold;
+}
+
+.form-group input {
+    width: 100%;
+    padding: 10px;
+    border: 1px solid #ccc;
+    border-radius: 4px;
+    font-size: 14px;
+}
+
+.form-group input:focus {
+    outline: none;
+    border-color: #007bff;
+    box-shadow: 0 0 0 2px rgba(0,123,255,0.25);
+}
+
+/* Контейнер капчи */
+.captcha-container {
+    margin-bottom: 20px;
+    padding: 15px;
+    background: #f9f9f9;
+    border: 1px dashed #ccc;
+    border-radius: 4px;
+}
+
+.captcha-container h3 {
+    font-size: 14px;
+    margin-bottom: 15px;
+    color: #333;
+    text-align: center;
+}
+
+/* Целевые слоты (2x2 сетка) */
+#captcha-target {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin-bottom: 15px;
+    align-items: center;
+}
+
+.captcha-row {
+    display: flex;
+    gap: 4px;
+}
+
+.captcha-slot {
+    width: 90px;
+    height: 90px;
+    border: 2px dashed #999;
+    border-radius: 4px;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    background: #fff;
+    transition: background-color 0.2s;
+}
+
+.captcha-slot.hovered {
+    background-color: #e2e6ea;
+    border-color: #666;
+    border-style: solid;
+}
+
+/* Исходные картинки (снизу) */
+#captcha-source {
+    display: flex;
+    gap: 10px;
+    justify-content: center;
+    min-height: 90px;
+    padding: 10px;
+    background: #e9ecef;
+    border-radius: 4px;
+    flex-wrap: wrap;
+}
+
+/* Сами картинки-фрагменты */
+.captcha-piece {
+    width: 90px;
+    height: 90px;
+    cursor: grab;
+    border: 1px solid #ccc;
+    border-radius: 4px;
+    object-fit: cover;
+    background: #fff;
+}
+
+.captcha-piece:active {
+    cursor: grabbing;
+}
+
+.captcha-piece.hide {
+    opacity: 0.5;
+}
+
+/* Кнопка входа */
+.btn-login {
+    width: 100%;
+    padding: 12px;
+    background-color: #007bff;
+    color: #fff;
+    border: none;
+    border-radius: 4px;
+    cursor: pointer;
+    font-size: 16px;
+    font-weight: bold;
+    transition: background-color 0.2s;
+}
+
+.btn-login:hover {
+    background-color: #0056b3;
+}
+/* =======================================================
+   СТИЛИ ДЛЯ ПАНЕЛИ МАСТЕРА-ПРИЁМЩИКА (dashboard.php)
+   ======================================================= */
+
+/* Общая раскладка */
+body.dashboard-body {
+    background: #f4f6f9;
+    min-height: 100vh;
+}
+
+.topbar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 14px 30px;
+    background: #1f2937;
+    color: #fff;
+    box-shadow: 0 2px 6px rgba(0,0,0,.15);
+}
+.topbar-logo {
+    font-weight: 600;
+    font-size: 16px;
+    letter-spacing: .3px;
+}
+.topbar-user {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    font-size: 14px;
+}
+.btn-logout {
+    color: #fff;
+    background: #dc3545;
+    padding: 6px 14px;
+    border-radius: 4px;
+    text-decoration: none;
+    font-size: 13px;
+    transition: background .2s;
+}
+.btn-logout:hover { background: #b02a37; }
+
+.dashboard {
+    max-width: 1280px;
+    margin: 24px auto;
+    padding: 0 20px 40px;
+    display: flex;
+    flex-direction: column;
+    gap: 24px;
+}
+
+/* Карточка-секция */
+.card {
+    background: #fff;
+    border-radius: 8px;
+    box-shadow: 0 2px 8px rgba(0,0,0,.06);
+    padding: 22px 26px;
+}
+.card h2 {
+    font-size: 18px;
+    margin-bottom: 16px;
+    color: #1f2937;
+    border-bottom: 1px solid #eee;
+    padding-bottom: 10px;
+}
+
+/* Уведомления */
+.alert {
+    padding: 12px 16px;
+    border-radius: 6px;
+    font-size: 14px;
+    margin-bottom: 8px;
+}
+.alert.error   { background: #fde2e2; color: #a0131c; border: 1px solid #f5c2c7; }
+.alert.success { background: #d6f5e0; color: #0a5c2a; border: 1px solid #b7e4c5; }
+
+/* Формы внутри карточек */
+.form-inline {
+    margin-bottom: 16px;
+}
+.form-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    align-items: center;
+}
+.form-row input,
+.form-row select {
+    padding: 8px 10px;
+    border: 1px solid #d1d5db;
+    border-radius: 4px;
+    font-size: 14px;
+    background: #fff;
+    min-width: 130px;
+}
+.form-row input:focus,
+.form-row select:focus {
+    outline: none;
+    border-color: #3b82f6;
+    box-shadow: 0 0 0 2px rgba(59,130,246,.2);
+}
+.hint {
+    display: block;
+    margin-top: 6px;
+    color: #6b7280;
+    font-size: 12px;
+}
+
+/* Кнопки */
+.btn {
+    padding: 8px 16px;
+    border: none;
+    border-radius: 4px;
+    cursor: pointer;
+    font-size: 14px;
+    font-weight: 500;
+    transition: background .2s, transform .05s;
+}
+.btn:active { transform: scale(.98); }
+.btn-primary   { background: #3b82f6; color: #fff; }
+.btn-primary:hover { background: #2563eb; }
+.btn-secondary { background: #e5e7eb; color: #374151; text-decoration: none; display: inline-block; }
+.btn-secondary:hover { background: #d1d5db; }
+.btn-ok        { background: #10b981; color: #fff; }
+.btn-ok:hover  { background: #059669; }
+.btn-danger    { background: #ef4444; color: #fff; }
+.btn-danger:hover{ background: #dc2626; }
+.btn-small     { padding: 4px 10px; font-size: 12px; }
+
+/* Таблицы */
+.data-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 14px;
+}
+.data-table th,
+.data-table td {
+    padding: 10px 12px;
+    text-align: left;
+    border-bottom: 1px solid #eee;
+    vertical-align: middle;
+}
+.data-table thead th {
+    background: #f9fafb;
+    color: #374151;
+    font-weight: 600;
+    font-size: 13px;
+    text-transform: uppercase;
+    letter-spacing: .3px;
+}
+.data-table tbody tr:hover { background: #f9fafb; }
+.text-center { text-align: center; }
+.muted { color: #9ca3af; font-style: italic; }
+
+/* Бейджи статусов */
+.badge {
+    display: inline-block;
+    padding: 3px 10px;
+    border-radius: 12px;
+    font-size: 12px;
+    font-weight: 500;
+}
+.badge-ok     { background: #d1fae5; color: #065f46; }
+.badge-danger { background: #fee2e2; color: #991b1b; }
+.badge-info   { background: #dbeafe; color: #1e40af; }
+
+.badge-status-new     { background: #fef3c7; color: #92400e; }
+.badge-status-process { background: #dbeafe; color: #1e40af; }
+.badge-status-done    { background: #d1fae5; color: #065f46; }
+
+/* Адаптив */
+@media (max-width: 768px) {
+    .form-row { flex-direction: column; align-items: stretch; }
+    .form-row input, .form-row select, .btn { width: 100%; }
+    .data-table { font-size: 12px; }
+    .data-table th, .data-table td { padding: 6px 8px; }
+}
+/* =========================================
+   СТИЛИ ДЛЯ РАБОЧЕГО МЕСТА АВТОМЕХАНИКА
+   ========================================= */
+
+.mech-body {
+    font-family: 'Inter', system-ui, -apple-system, sans-serif;
+    background-color: #f8f9fa;
+    color: #1a1a1a;
+    margin: 0;
+    padding: 0;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+}
+
+/* Шапка */
+.mech-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 16px 32px;
+    background: #ffffff;
+    border-bottom: 1px solid #eef0f2;
+    position: sticky;
+    top: 0;
+    z-index: 10;
+}
+
+.mech-logo {
+    font-size: 18px;
+    font-weight: 600;
+    color: #111;
+}
+.mech-logo span {
+    color: #888;
+    font-weight: 400;
+}
+
+.mech-user {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    font-size: 14px;
+    color: #555;
+}
+
+.btn-logout {
+    color: #ef4444;
+    text-decoration: none;
+    font-weight: 500;
+    padding: 6px 12px;
+    border-radius: 6px;
+    transition: background 0.2s;
+}
+.btn-logout:hover {
+    background: #fef2f2;
+}
+
+/* Основной контент */
+.mech-main {
+    max-width: 1200px;
+    margin: 0 auto;
+    padding: 32px 24px;
+    width: 100%;
+    box-sizing: border-box;
+    flex: 1;
+}
+
+.mech-title {
+    font-size: 24px;
+    font-weight: 600;
+    margin-bottom: 24px;
+    color: #111;
+}
+
+/* Уведомления */
+.mech-alert {
+    padding: 12px 16px;
+    border-radius: 8px;
+    margin-bottom: 20px;
+    font-size: 14px;
+    font-weight: 500;
+}
+.mech-alert.success {
+    background: #ecfdf5;
+    color: #065f46;
+    border: 1px solid #a7f3d0;
+}
+.mech-alert.error {
+    background: #fef2f2;
+    color: #991b1b;
+    border: 1px solid #fecaca;
+}
+
+/* Пустое состояние */
+.mech-empty {
+    text-align: center;
+    padding: 60px 20px;
+    color: #6b7280;
+    font-size: 16px;
+    background: #fff;
+    border-radius: 12px;
+    border: 1px dashed #d1d5db;
+}
+
+/* Сетка карточек */
+.mech-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+    gap: 20px;
+}
+
+/* Карточка заказа */
+.mech-card {
+    background: #ffffff;
+    border-radius: 12px;
+    padding: 20px;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.04), 0 1px 2px rgba(0,0,0,0.02);
+    display: flex;
+    flex-direction: column;
+    transition: transform 0.2s ease, box-shadow 0.2s ease;
+    border: 1px solid #f3f4f6;
+}
+
+.mech-card:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 4px 6px rgba(0,0,0,0.05), 0 1px 3px rgba(0,0,0,0.05);
+}
+
+/* Левая полоска статуса */
+.mech-card.status-new { border-left: 4px solid #f59e0b; }
+.mech-card.status-process { border-left: 4px solid #3b82f6; }
+.mech-card.status-done { border-left: 4px solid #10b981; opacity: 0.8; }
+
+.mech-card-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 16px;
+}
+
+.mech-order-id {
+    font-weight: 600;
+    font-size: 16px;
+    color: #111;
+}
+
+/* Бейджи статусов */
+.mech-badge {
+    font-size: 12px;
+    font-weight: 500;
+    padding: 4px 10px;
+    border-radius: 20px;
+}
+.badge-new { background: #fef3c7; color: #92400e; }
+.badge-process { background: #dbeafe; color: #1e40af; }
+.badge-done { background: #d1fae5; color: #065f46; }
+
+/* Тело карточки */
+.mech-card-body {
+    flex: 1;
+    margin-bottom: 20px;
+}
+
+.mech-client {
+    font-size: 16px;
+    font-weight: 600;
+    margin: 0 0 4px 0;
+    color: #1f2937;
+}
+
+.mech-car {
+    font-size: 14px;
+    color: #4b5563;
+    margin: 0 0 12px 0;
+}
+
+.mech-plate {
+    background: #f3f4f6;
+    padding: 2px 6px;
+    border-radius: 4px;
+    font-family: monospace;
+    font-weight: 600;
+    font-size: 13px;
+}
+
+.mech-desc {
+    font-size: 14px;
+    color: #6b7280;
+    line-height: 1.5;
+    margin: 0 0 12px 0;
+}
+
+.mech-date {
+    font-size: 12px;
+    color: #9ca3af;
+    margin: 0;
+}
+
+/* Подвал карточки с кнопками */
+.mech-card-footer {
+    border-top: 1px solid #f3f4f6;
+    padding-top: 16px;
+}
+
+.mech-form {
+    margin: 0;
+}
+
+.mech-btn {
+    width: 100%;
+    padding: 10px 16px;
+    border: none;
+    border-radius: 8px;
+    font-size: 14px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: all 0.2s;
+}
+
+.btn-primary {
+    background: #2563eb;
+    color: #fff;
+}
+.btn-primary:hover {
+    background: #1d4ed8;
+}
+
+.btn-success {
+    background: #10b981;
+    color: #fff;
+}
+.btn-success:hover {
+    background: #059669;
+}
+
+.mech-completed {
+    display: block;
+    text-align: center;
+    color: #10b981;
+    font-weight: 500;
+    font-size: 14px;
+}
+
+/* Адаптив */
+@media (max-width: 768px) {
+    .mech-header { padding: 12px 16px; }
+    .mech-main { padding: 20px 16px; }
+    .mech-grid { grid-template-columns: 1fr; }
+}
+/* =========================================
+   СТИЛИ ДЛЯ РАБОЧЕГО МЕСТА АВТОДИАГНОСТА
+   ========================================= */
+.diag-body {
+    font-family: 'Inter', system-ui, -apple-system, sans-serif;
+    background: #f5f7fa;
+    color: #1a1a1a;
+    margin: 0;
+    padding: 0;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+}
+
+/* Шапка */
+.diag-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 16px 32px;
+    background: #fff;
+    border-bottom: 1px solid #eef0f2;
+    position: sticky;
+    top: 0;
+    z-index: 10;
+}
+.diag-logo {
+    font-size: 18px;
+    font-weight: 600;
+    color: #111;
+}
+.diag-logo span {
+    color: #6366f1;
+    font-weight: 500;
+}
+.diag-user {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    font-size: 14px;
+    color: #555;
+}
+.diag-btn-logout {
+    color: #ef4444;
+    text-decoration: none;
+    font-weight: 500;
+    padding: 6px 12px;
+    border-radius: 6px;
+    transition: background 0.2s;
+}
+.diag-btn-logout:hover { background: #fef2f2; }
+
+/* Основной блок */
+.diag-main {
+    max-width: 1100px;
+    margin: 0 auto;
+    padding: 32px 24px;
+    width: 100%;
+    box-sizing: border-box;
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 32px;
+}
+
+/* Уведомления */
+.diag-alert {
+    padding: 12px 16px;
+    border-radius: 8px;
+    font-size: 14px;
+    font-weight: 500;
+}
+.diag-alert.success { background: #ecfdf5; color: #065f46; border: 1px solid #a7f3d0; }
+.diag-alert.error   { background: #fef2f2; color: #991b1b; border: 1px solid #fecaca; }
+
+/* Секция */
+.diag-section {
+    background: #fff;
+    border-radius: 12px;
+    padding: 24px;
+    box-shadow: 0 1px 3px rgba(0,0,0,.04);
+    border: 1px solid #eef0f2;
+}
+.diag-title {
+    font-size: 20px;
+    font-weight: 600;
+    margin: 0 0 20px 0;
+    color: #111;
+}
+.diag-subtitle {
+    font-size: 14px;
+    font-weight: 600;
+    margin: 20px 0 12px 0;
+    color: #444;
+}
+
+/* Форма */
+.diag-form { display: flex; flex-direction: column; gap: 16px; }
+.diag-form-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 16px;
+}
+.diag-label {
+    display: flex;
+    flex-direction: column;
+    font-size: 13px;
+    font-weight: 500;
+    color: #555;
+    gap: 6px;
+}
+.diag-full { grid-column: 1 / -1; }
+.diag-label select,
+.diag-label textarea,
+.diag-label input[type="text"] {
+    padding: 10px 12px;
+    border: 1px solid #d1d5db;
+    border-radius: 8px;
+    font-size: 14px;
+    font-family: inherit;
+    background: #fff;
+    transition: border-color .2s, box-shadow .2s;
+}
+.diag-label select:focus,
+.diag-label textarea:focus {
+    outline: none;
+    border-color: #6366f1;
+    box-shadow: 0 0 0 3px rgba(99,102,241,.15);
+}
+
+/* Список запчастей */
+.diag-parts-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    max-height: 220px;
+    overflow-y: auto;
+    padding: 10px;
+    background: #fafbfc;
+    border: 1px solid #eef0f2;
+    border-radius: 8px;
+}
+.diag-part-item {
+    display: grid;
+    grid-template-columns: auto 1fr auto 70px;
+    align-items: center;
+    gap: 12px;
+    padding: 8px 10px;
+    border-radius: 6px;
+    cursor: pointer;
+    transition: background .15s;
+}
+.diag-part-item:hover { background: #eef2ff; }
+.diag-part-item input[type="checkbox"] {
+    width: 16px; height: 16px; cursor: pointer;
+}
+.diag-part-name { font-size: 14px; color: #1f2937; }
+.diag-part-price { font-size: 13px; color: #6b7280; font-weight: 500; }
+.diag-part-qty {
+    padding: 4px 8px;
+    border: 1px solid #d1d5db;
+    border-radius: 6px;
+    font-size: 13px;
+    text-align: center;
+    width: 100%;
+}
+
+/* Кнопки */
+.diag-btn {
+    padding: 10px 18px;
+    border: none;
+    border-radius: 8px;
+    font-size: 14px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: all .2s;
+    font-family: inherit;
+}
+.diag-btn-primary { background: #6366f1; color: #fff; align-self: flex-start; }
+.diag-btn-primary:hover { background: #4f46e5; }
+.diag-btn-accept { background: #3b82f6; color: #fff; width: 100%; }
+.diag-btn-accept:hover { background: #2563eb; }
+.diag-btn-pay { background: #10b981; color: #fff; width: 100%; }
+.diag-btn-pay:hover { background: #059669; }
+
+/* Список заказов */
+.diag-orders {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+    gap: 16px;
+}
+.diag-card {
+    background: #fff;
+    border-radius: 10px;
+    padding: 16px;
+    border: 1px solid #eef0f2;
+    border-left: 4px solid #d1d5db;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    transition: transform .2s, box-shadow .2s;
+}
+.diag-card:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 4px 10px rgba(0,0,0,.05);
+}
+.diag-status-new      { border-left-color: #f59e0b; }
+.diag-status-accepted { border-left-color: #3b82f6; }
+.diag-status-paid     { border-left-color: #10b981; opacity: .85; }
+
+.diag-card-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+}
+.diag-order-num { font-weight: 600; font-size: 15px; }
+
+/* Бейджи */
+.diag-badge {
+    font-size: 12px;
+    font-weight: 500;
+    padding: 4px 10px;
+    border-radius: 20px;
+}
+.diag-badge-new      { background: #fef3c7; color: #92400e; }
+.diag-badge-accepted { background: #dbeafe; color: #1e40af; }
+.diag-badge-paid     { background: #d1fae5; color: #065f46; }
+.diag-badge-process  { background: #e0e7ff; color: #3730a3; }
+.diag-badge-done     { background: #d1fae5; color: #065f46; }
+
+.diag-card-body { font-size: 14px; display: flex; flex-direction: column; gap: 6px; }
+.diag-client { font-weight: 600; color: #1f2937; }
+.diag-car { color: #4b5563; font-size: 13px; }
+.diag-car code {
+    background: #f3f4f6;
+    padding: 2px 6px;
+    border-radius: 4px;
+    font-family: monospace;
+    font-weight: 600;
+}
+.diag-desc { color: #6b7280; line-height: 1.5; margin: 4px 0; }
+.diag-parts { font-size: 13px; color: #374151; }
+.diag-cost { font-size: 14px; color: #1f2937; }
+.diag-date { font-size: 12px; color: #9ca3af; }
+
+.diag-card-foot { border-top: 1px solid #f3f4f6; padding-top: 12px; }
+.diag-finished { display: block; text-align: center; color: #10b981; font-weight: 500; font-size: 14px; }
+
+.diag-empty {
+    text-align: center;
+    padding: 40px 20px;
+    color: #6b7280;
+    background: #fafbfc;
+    border: 1px dashed #d1d5db;
+    border-radius: 8px;
+}
+
+/* Адаптив */
+@media (max-width: 768px) {
+    .diag-header { padding: 12px 16px; }
+    .diag-main { padding: 20px 16px; }
+    .diag-form-grid { grid-template-columns: 1fr; }
+    .diag-orders { grid-template-columns: 1fr; }
+}
+/* Успешное сообщение авторизации для механика */
+.mech-alert.success {
+    background: #ecfdf5;
+    color: #065f46;
+    border: 1px solid #a7f3d0;
+    padding: 12px 16px;
+    border-radius: 8px;
+    margin-bottom: 20px;
+    font-size: 14px;
+    font-weight: 500;
+}
+
+/* Успешное сообщение авторизации для диагноста */
+.diag-alert.success {
+    background: #ecfdf5;
+    color: #065f46;
+    border: 1px solid #a7f3d0;
+    padding: 12px 16px;
+    border-radius: 8px;
+    margin-bottom: 20px;
+    font-size: 14px;
+    font-weight: 500;
+}
+
+/* Успешное сообщение для дашборда (уже есть, но на всякий случай) */
+.alert.success {
+    background: #d6f5e0;
+    color: #0a5c2a;
+    border: 1px solid #b7e4c5;
+    padding: 12px 16px;
+    border-radius: 6px;
+    font-size: 14px;
+    margin-bottom: 8px;
+}
+
+================================================================================
+FILE: txt.py
+SIZE: 4064 bytes
+================================================================================
+
+import os
+from pathlib import Path
+from datetime import datetime
+
+def combine_project_files(output_file='project_dump.txt', 
+                          exclude_dirs=None, 
+                          exclude_files=None,
+                          exclude_extensions=None):
+    """
+    Объединяет все файлы проекта в один текстовый файл
+    """
+    # Папки для исключения
+    if exclude_dirs is None:
+        exclude_dirs = {
+            '__pycache__', '.git', '.idea', '.vscode', 
+            'node_modules', 'venv', 'env', '.venv',
+            'backups', 'tools'
+        }
+    
+    # Файлы для исключения
+    if exclude_files is None:
+        exclude_files = {
+            '.gitignore', '.DS_Store', 'Thumbs.db',
+            'project_dump.txt'  # Сам выходной файл
+        }
+    
+    # Расширения для исключения (бинарные файлы)
+    if exclude_extensions is None:
+        exclude_extensions = {
+            '.pyc', '.pyo', '.pyd', '.so', '.dll',
+            '.exe', '.bin', '.dat'
+        }
+    
+    # Получаем корневую директорию (где лежит скрипт)
+    root_dir = Path('.')
+    
+    with open(output_file, 'w', encoding='utf-8') as outfile:
+        # Заголовок
+        outfile.write(f"{'='*80}\n")
+        outfile.write(f"PROJECT DUMP\n")
+        outfile.write(f"Generated: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n")
+        outfile.write(f"Root directory: {root_dir.absolute()}\n")
+        outfile.write(f"{'='*80}\n\n")
+        
+        file_count = 0
+        total_size = 0
+        
+        # Проходим по всем файлам
+        for filepath in root_dir.rglob('*'):
+            # Пропускаем директории
+            if filepath.is_dir():
+                continue
+            
+            # Проверяем исключения
+            if filepath.name in exclude_files:
+                continue
+            
+            if filepath.parent.name in exclude_dirs:
+                continue
+            
+            if filepath.suffix.lower() in exclude_extensions:
+                continue
+            
+            # Получаем относительный путь
+            rel_path = filepath.relative_to(root_dir)
+            
+            try:
+                # Пробуем прочитать файл как текст
+                with open(filepath, 'r', encoding='utf-8') as infile:
+                    content = infile.read()
+                    
+                    # Записываем информацию о файле
+                    outfile.write(f"\n{'='*80}\n")
+                    outfile.write(f"FILE: {rel_path}\n")
+                    outfile.write(f"SIZE: {filepath.stat().st_size} bytes\n")
+                    outfile.write(f"{'='*80}\n\n")
+                    
+                    # Записываем содержимое
+                    outfile.write(content)
+                    outfile.write("\n")
+                    
+                    file_count += 1
+                    total_size += filepath.stat().st_size
+                    
+            except UnicodeDecodeError:
+                # Пропускаем бинарные файлы
+                continue
+            except Exception as e:
+                print(f"Error reading {filepath}: {e}")
+                continue
+        
+        # Футер
+        outfile.write(f"\n{'='*80}\n")
+        outfile.write(f"END OF PROJECT DUMP\n")
+        outfile.write(f"Total files: {file_count}\n")
+        outfile.write(f"Total size: {total_size} bytes\n")
+        outfile.write(f"{'='*80}\n")
+    
+    print(f"✓ Создан файл: {output_file}")
+    print(f"✓ Всего файлов: {file_count}")
+    print(f"✓ Общий размер: {total_size} bytes")
+
+if __name__ == '__main__':
+    combine_project_files()
+
+
+================================================================================
+FILE: transfer\transfer.php
+SIZE: 9061 bytes
+================================================================================
+
+<?php
+// Адрес запущенного Java-симулятора
+define('SIMULATOR_URL', 'http://localhost:4444/TransferSimulator/');
+
+$result = null;
+$generatedValue = null;
+$type = null;
+$isValid = false;
+$errorMessage = "";
+
+// Список всех доступных тестов для удобного вывода в форму
+$testTypes = [
+    'fullName'     => ['label' => 'Проверка ФИО', 'param' => 'fullName', 'mock' => 'Тестовый+Запрос+Иванович'],
+    'snils'        => ['label' => 'Проверка СНИЛС', 'param' => 'snils', 'mock' => '112-233-445+95'],
+    'inn'          => ['label' => 'Проверка ИНН', 'param' => 'inn', 'mock' => '770101001'],
+    'mobilePhone'  => ['label' => 'Проверка Телефона', 'param' => 'mobilePhone', 'mock' => '%2B79991112233'],
+    'identityCard' => ['label' => 'Проверка Паспорта', 'param' => 'identityCard', 'mock' => '4508+123456'],
+    'email'        => ['label' => 'Проверка Email', 'param' => 'email', 'mock' => 'test@example.com']
+];
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    $type = $_POST['type'] ?? '';
+
+    if (array_key_exists($type, $testTypes)) {
+        // 1. Строим URL динамически на основе выбранного типа
+        $config = $testTypes[$type];
+        $url = SIMULATOR_URL . $type . "?" . $config['param'] . "=" . $config['mock'];
+
+        // 2. Делаем запрос к симулятору
+        $response = @file_get_contents($url);
+
+        if ($response !== false) {
+            $data = json_decode($response, true);
+            $generatedValue = $data['value'] ?? 'Неизвестно';
+
+            // 3. Логика валидации (Регулярные выражения против "искажений" симулятора)
+            switch ($type) {
+                case 'fullName':
+                    // Только русские буквы, пробелы и дефисы
+                    $isValid = preg_match('/^[А-Яа-яЁё\s-]+$/u', $generatedValue);
+                    $errorMessage = "ФИО содержит запрещенные символы (цифры, знаки '=', '+', '(' и т.д.).";
+                    break;
+
+                case 'snils':
+                    // Формат СНИЛС: 112-233-445 95
+                    $isValid = preg_match('/^\d{3}-\d{3}-\d{3}\s\d{2}$/', $generatedValue);
+                    $errorMessage = "Формат СНИЛС нарушен или содержит недопустимые знаки на конце.";
+                    break;
+
+                case 'inn':
+                    // ИНН должен состоять строго из 10 или 12 цифр
+                    $isValid = preg_match('/^(\d{10}|\d{12})$/', $generatedValue);
+                    $errorMessage = "ИНН должен содержать только 10 или 12 цифр без пробелов и спецсимволов.";
+                    break;
+
+                case 'mobilePhone':
+                    // Телефон: должен начинаться с +7 или 8 и содержать 10 цифр (например +79991112233)
+                    // Симулятор может подсунуть спецсимволы в середину или конец
+                    $isValid = preg_match('/^(\+7|8)\d{10}$/', $generatedValue);
+                    $errorMessage = "Неверный формат мобильного телефона. Ожидается +7XXXXXXXXXX без лишних знаков.";
+                    break;
+
+                case 'identityCard':
+                    // Паспорт РФ: 4 цифры серии, пробел, 6 цифр номера (например 4508 123456)
+                    $isValid = preg_match('/^\d{4}\s\d{6}$/', $generatedValue);
+                    $errorMessage = "Формат паспорта нарушен. Должно быть: 4 цифры серии, пробел, 6 цифр номера.";
+                    break;
+
+                case 'email':
+                    // Валидация Email стандартными средствами PHP
+                    $isValid = filter_var($generatedValue, FILTER_VALIDATE_EMAIL) !== false;
+                    $errorMessage = "Строка не является валидным email-адресом.";
+                    break;
+            }
+
+            $result = true;
+        } else {
+            $result = false; // Симулятор недоступен
+        }
+    }
+}
+?>
+
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Комплексный Валидатор Данных</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+</head>
+<body class="bg-dark text-light">
+
+<div class="container mt-5">
+    <div class="row justify-content-center">
+        <div class="col-md-7">
+            <div class="card bg-secondary text-white shadow-lg border-0">
+                <div class="card-header bg-primary text-white text-center py-3">
+                    <h3 class="mb-0">Панель Валидации (Все тесты)</h3>
+                </div>
+                <div class="card-body p-4">
+                    
+                    <form method="POST">
+                        <div class="mb-4">
+                            <label class="form-label fw-bold fs-5">Выберите тип данных для проверки:</label>
+                            <select name="type" class="form-select form-select-lg bg-dark text-white border-secondary">
+                                <?php foreach ($testTypes as $key => $values): ?>
+                                    <option value="<?= $key ?>" <?= $type === $key ? 'selected' : '' ?>>
+                                        <?= $values['label'] ?>
+                                    </option>
+                                <?php endforeach; ?>
+                            </select>
+                        </div>
+                        <button type="submit" class="btn btn-success btn-lg w-100 fw-bold">Сгенерировать и Проверить</button>
+                    </form>
+
+                    <hr class="my-4 border-secondary">
+
+                    <?php if ($result === true): ?>
+                        <div class="card bg-dark text-white mb-4 border-secondary">
+                            <div class="card-body text-center">
+                                <span class="text-muted d-block small mb-1">Значение, полученное от TransferSimulator:</span>
+                                <span class="fs-4 text-warning fw-mono bg-black px-3 py-1 rounded d-inline-block">
+                                    <?= htmlspecialchars($generatedValue) ?>
+                                </span>
+                            </div>
+                        </div>
+
+                        <?php if ($isValid): ?>
+                            <div class="alert alert-success d-flex align-items-center py-3" role="alert">
+                                <div class="fs-1 me-3">✔</div>
+                                <div>
+                                    <h4 class="alert-heading mb-1 fw-bold">Данные корректны!</h4>
+                                    <p class="mb-0 text-secondary-emphasis">Строка успешно прошла регулярное выражение и соответствует стандартам.</p>
+                                </div>
+                            </div>
+                        <?php else: ?>
+                            <div class="alert alert-danger d-flex align-items-center py-3" role="alert">
+                                <div class="fs-1 me-3">❌</div>
+                                <div>
+                                    <h4 class="alert-heading mb-1 fw-bold">Ошибка Валидации!</h4>
+                                    <p class="mb-0 text-danger-emphasis"><?= $errorMessage ?></p>
+                                </div>
+                            </div>
+                        <?php endif; ?>
+
+                    <?php elseif ($result === false): ?>
+                        <div class="alert alert-warning text-center fw-bold py-3">
+                            ⚠️ Внимание! Не удалось подключиться к TransferSimulator.<br>
+                            <small class="fw-normal text-muted">Проверьте, запущена ли Java-программа в фоне на порту 4444.</small>
+                        </div>
+                    <?php endif; ?>
+
+                </div>
+            </div>
+            <div class="text-center mt-3 text-muted">
+                <small>Работает в связке с Ktor API (порт 4444)</small>
+            </div>
+        </div>
+    </div>
+</div>
+
+</body>
+</html>
+
+================================================================================
+FILE: transfer\инструкция.txt
+SIZE: 5221 bytes
+================================================================================
+
+Вот полная, пошаговая инструкция по развертыванию всего проекта с нуля на **РЕД ОС**.
+
+Она настроена так, что после один раз выполненной установки и Java-симулятор, и веб-интерфейс на PHP будут **запускаться автоматически** при включении компьютера. Вам больше не придется открывать терминал и вводить команды вручную.
+
+---
+
+## ИНСТРУКЦИЯ ПО РАЗВЕРТЫВАНИЮ СИСТЕМЫ ВАЛИДАЦИИ
+
+### Шаг 1. Подготовка папок и файлов
+
+Для порядка соберем все файлы в одном месте — в домашней директории пользователя `student`.
+
+1. Откройте терминал и создайте папку для веб-интерфейса:
+
+sudo dnf install java-21-openjdk -y
+
+mkdir -p /home/student/transfer
+
+
+
+2. Перенесите ваш файл `TransferSimulator.jar` в папку `/home/student/Документы/transfer/` (если он еще не там).
+
+
+### Шаг 2. Настройка автозапуска Java-симулятора
+
+Настроим фоновую службу для Java-приложения, чтобы оно работало на порту `4444`.
+
+1. Создайте файл конфигурации службы:
+
+sudo nano /etc/systemd/system/transfersim.service
+
+
+
+2. Вставьте в него следующие настройки:
+
+[Unit]
+Description=Transfer Simulator API Service
+After=network.target
+
+[Service]
+User=student
+WorkingDirectory=/home/student/Документы
+ExecStart=/usr/lib/jvm/java-21-openjdk-21.0.7.0.6-1.red80.x86_64/bin/java -jar /home/student/Документы/transfer/TransferSimulator.jar
+SuccessExitStatus=143
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+
+
+
+3. Сохраните и закройте файл (`Ctrl + O`, `Enter`, `Ctrl + X`).
+
+---
+
+### Шаг 3. Настройка автозапуска PHP-интерфейса
+
+Теперь сделаем такую же фоновую службу для PHP, чтобы встроенный сервер автоматически поднимался на порту `8000`.
+
+1. Создайте файл конфигурации службы для PHP:
+
+sudo nano /etc/systemd/system/php-validator.service
+
+
+2. Вставьте в него следующие настройки:
+
+[Unit]
+Description=PHP Validator Web Interface
+After=network.target
+
+[Service]
+User=student
+WorkingDirectory=/home/student/TransferValidator
+ExecStart=/usr/bin/php -S localhost:8000
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+
+
+3. Сохраните и закройте файл (`Ctrl + O`, `Enter`, `Ctrl + X`).
+
+
+
+### Шаг 4. Активация и запуск служб
+
+Осталось приказать операционной системе РЕД ОС включить обе службы в автозагрузку и запустить их прямо сейчас.
+
+Выполните в терминале эти команды:
+
+
+# Перезагружаем менеджер служб, чтобы он увидел новые файлы
+sudo systemctl daemon-reload
+
+# Включаем автозапуск при включении ПК для обеих служб
+sudo systemctl enable transfersim.service
+sudo systemctl enable php-validator.service
+
+# Запускаем обе службы прямо сейчас
+sudo systemctl start transfersim.service
+sudo systemctl start php-validator.service
+
+
+### Шаг 5. Проверка работы
+
+Всё готово! Терминал можно закрывать.
+
+1. Откройте любой браузер.
+2. Перейдите по адресу: **`http://localhost:8000`**
+3. Перед вами откроется графический интерфейс. Выберите тип данных (например, СНИЛС или Паспорт) и нажмите **«Сгенерировать и Проверить»**.
+
+Система сама в фоне отправит запрос к Java-симулятору, получит ответ, проверит регулярными выражениями PHP и выдаст вам вердикт на экране. После перезагрузки компьютера всё продолжит работать само.
+
+
+### 🛠️ Шпаргалка: Как этим управлять в будущем?
+
+Если вам понадобится остановить или перезапустить сервисы, используйте стандартные команды:
+
+* **Проверить статус (работает ли):**
+`sudo systemctl status transfersim` (для Java)
+`sudo systemctl status php-validator` (для PHP)
+* **Перезапустить (если что-то зависло):**
+`sudo systemctl restart transfersim php-validator`
+* **Остановить:**
+`sudo systemctl stop transfersim php-validator`
+
+
+================================================================================
+FILE: Генерация пользователей\get_hash.php
+SIZE: 262 bytes
+================================================================================
+
+<?php
+// Этот файл нужно открыть в браузере один раз
+echo "Хеш для 'admin123': " . password_hash('admin123', PASSWORD_BCRYPT) . "<br>";
+echo "Хеш для 'user123': " . password_hash('user123', PASSWORD_BCRYPT);
+?>
+
+================================================================================
+FILE: Генерация пользователей\Как вставлять пользователя.txt
+SIZE: 277 bytes
+================================================================================
+
+INSERT INTO users (login, password, role, is_blocked, fail_attempts) 
+VALUES 
+('admin', '$2y$10$WOqMg1/B2H1HdT05yKZ90Oi/XIPkHGDQ9Ava2DZBo/vLA8IYWUif.', 'master_receiver', 0, 0),
+('user', '$2y$10$Y4WuExGP6Of7Jv.iNDk3d.jMvJLvy6NbEO4ZZJNf/s382l8rGAbqy', 'Auto_mechanic', 0, 0);
+
+================================================================================
+FILE: Разное\ER-диаграмма.mdj
+SIZE: 57767 bytes
+================================================================================
+
+{
+	"_type": "Project",
+	"_id": "AAAAAAFF+h6SjaM2Hec=",
+	"name": "Untitled",
+	"ownedElements": [
+		{
+			"_type": "UMLModel",
+			"_id": "AAAAAAFF+qBWK6M3Z8Y=",
+			"_parent": {
+				"$ref": "AAAAAAFF+h6SjaM2Hec="
+			},
+			"name": "Model",
+			"ownedElements": [
+				{
+					"_type": "UMLClassDiagram",
+					"_id": "AAAAAAFF+qBtyKM79qY=",
+					"_parent": {
+						"$ref": "AAAAAAFF+qBWK6M3Z8Y="
+					},
+					"name": "Main",
+					"defaultDiagram": true
+				},
+				{
+					"_type": "UMLClass",
+					"_id": "AAAAAAGeghXKYh2zsO0=",
+					"_parent": {
+						"$ref": "AAAAAAFF+qBWK6M3Z8Y="
+					},
+					"name": "Order_parts"
+				}
+			]
+		},
+		{
+			"_type": "ERDDataModel",
+			"_id": "AAAAAAGeghab9B37nuo=",
+			"_parent": {
+				"$ref": "AAAAAAFF+h6SjaM2Hec="
+			},
+			"name": "Data Model1",
+			"ownedElements": [
+				{
+					"_type": "ERDDiagram",
+					"_id": "AAAAAAGeghab9B38D3U=",
+					"_parent": {
+						"$ref": "AAAAAAGeghab9B37nuo="
+					},
+					"name": "ERDDiagram1",
+					"ownedViews": [
+						{
+							"_type": "ERDEntityView",
+							"_id": "AAAAAAGeghaiLh4CNkA=",
+							"_parent": {
+								"$ref": "AAAAAAGeghab9B38D3U="
+							},
+							"model": {
+								"$ref": "AAAAAAGeghaiLh4APe4="
+							},
+							"subViews": [
+								{
+									"_type": "LabelView",
+									"_id": "AAAAAAGeghaiLh4DVgs=",
+									"_parent": {
+										"$ref": "AAAAAAGeghaiLh4CNkA="
+									},
+									"font": "Arial;13;1",
+									"left": 584,
+									"top": 581,
+									"width": 165.814453125,
+									"height": 13,
+									"text": "Order_parts"
+								},
+								{
+									"_type": "ERDColumnCompartmentView",
+									"_id": "AAAAAAGeghaiLh4E/LY=",
+									"_parent": {
+										"$ref": "AAAAAAGeghaiLh4CNkA="
+									},
+									"model": {
+										"$ref": "AAAAAAGeghaiLh4APe4="
+									},
+									"subViews": [
+										{
+											"_type": "ERDColumnView",
+											"_id": "AAAAAAGeghbC8x4RrGA=",
+											"_parent": {
+												"$ref": "AAAAAAGeghaiLh4E/LY="
+											},
+											"model": {
+												"$ref": "AAAAAAGeghbC8B4OXcI="
+											},
+											"font": "Arial;13;0",
+											"left": 589,
+											"top": 604,
+											"width": 155.814453125,
+											"height": 13
+										},
+										{
+											"_type": "ERDColumnView",
+											"_id": "AAAAAAGeghb6sx4Yay8=",
+											"_parent": {
+												"$ref": "AAAAAAGeghaiLh4E/LY="
+											},
+											"model": {
+												"$ref": "AAAAAAGeghb6sB4VCQ0="
+											},
+											"font": "Arial;13;0",
+											"left": 589,
+											"top": 619,
+											"width": 155.814453125,
+											"height": 13
+										},
+										{
+											"_type": "ERDColumnView",
+											"_id": "AAAAAAGeghcg+B4fPcA=",
+											"_parent": {
+												"$ref": "AAAAAAGeghaiLh4E/LY="
+											},
+											"model": {
+												"$ref": "AAAAAAGeghcg9h4cGXc="
+											},
+											"font": "Arial;13;0",
+											"left": 589,
+											"top": 634,
+											"width": 155.814453125,
+											"height": 13
+										},
+										{
+											"_type": "ERDColumnView",
+											"_id": "AAAAAAGeghdBSR4mS/Q=",
+											"_parent": {
+												"$ref": "AAAAAAGeghaiLh4E/LY="
+											},
+											"model": {
+												"$ref": "AAAAAAGeghdBRh4jV3E="
+											},
+											"font": "Arial;13;0",
+											"left": 589,
+											"top": 649,
+											"width": 155.814453125,
+											"height": 13
+										}
+									],
+									"font": "Arial;13;0",
+									"left": 584,
+									"top": 599,
+									"width": 165.814453125,
+									"height": 68
+								}
+							],
+							"font": "Arial;13;0",
+							"left": 584,
+							"top": 576,
+							"width": 165.814453125,
+							"height": 91,
+							"nameLabel": {
+								"$ref": "AAAAAAGeghaiLh4DVgs="
+							},
+							"columnCompartment": {
+								"$ref": "AAAAAAGeghaiLh4E/LY="
+							}
+						},
+						{
+							"_type": "ERDEntityView",
+							"_id": "AAAAAAGeghgkSx4x+Qg=",
+							"_parent": {
+								"$ref": "AAAAAAGeghab9B38D3U="
+							},
+							"model": {
+								"$ref": "AAAAAAGeghgkSx4vnYI="
+							},
+							"subViews": [
+								{
+									"_type": "LabelView",
+									"_id": "AAAAAAGeghgkTB4ytnk=",
+									"_parent": {
+										"$ref": "AAAAAAGeghgkSx4x+Qg="
+									},
+									"font": "Arial;13;1",
+									"left": 544,
+									"top": 693,
+									"width": 203.39892578125,
+									"height": 13,
+									"text": "Cars"
+								},
+								{
+									"_type": "ERDColumnCompartmentView",
+									"_id": "AAAAAAGeghgkTB4zdZY=",
+									"_parent": {
+										"$ref": "AAAAAAGeghgkSx4x+Qg="
+									},
+									"model": {
+										"$ref": "AAAAAAGeghgkSx4vnYI="
+									},
+									"subViews": [
+										{
+											"_type": "ERDColumnView",
+											"_id": "AAAAAAGeghg+hB4/P54=",
+											"_parent": {
+												"$ref": "AAAAAAGeghgkTB4zdZY="
+											},
+											"model": {
+												"$ref": "AAAAAAGeghg+fR48TM4="
+											},
+											"font": "Arial;13;0",
+											"left": 549,
+											"top": 716,
+											"width": 193.39892578125,
+											"height": 13
+										},
+										{
+											"_type": "ERDColumnView",
+											"_id": "AAAAAAGeghhl1x5H9NU=",
+											"_parent": {
+												"$ref": "AAAAAAGeghgkTB4zdZY="
+											},
+											"model": {
+												"$ref": "AAAAAAGeghhl1B5EvBg="
+											},
+											"font": "Arial;13;0",
+											"left": 549,
+											"top": 731,
+											"width": 193.39892578125,
+											"height": 13
+										},
+										{
+											"_type": "ERDColumnView",
+											"_id": "AAAAAAGeghiYNh5OHI8=",
+											"_parent": {
+												"$ref": "AAAAAAGeghgkTB4zdZY="
+											},
+											"model": {
+												"$ref": "AAAAAAGeghiYMx5LlC0="
+											},
+											"font": "Arial;13;0",
+											"left": 549,
+											"top": 746,
+											"width": 193.39892578125,
+											"height": 13
+										},
+										{
+											"_type": "ERDColumnView",
+											"_id": "AAAAAAGeghi8fB5V51Q=",
+											"_parent": {
+												"$ref": "AAAAAAGeghgkTB4zdZY="
+											},
+											"model": {
+												"$ref": "AAAAAAGeghi8eR5SAGw="
+											},
+											"font": "Arial;13;0",
+											"left": 549,
+											"top": 761,
+											"width": 193.39892578125,
+											"height": 13
+										}
+									],
+									"font": "Arial;13;0",
+									"left": 544,
+									"top": 711,
+									"width": 203.39892578125,
+									"height": 68
+								}
+							],
+							"font": "Arial;13;0",
+							"left": 544,
+							"top": 688,
+							"width": 203.39892578125,
+							"height": 91,
+							"nameLabel": {
+								"$ref": "AAAAAAGeghgkTB4ytnk="
+							},
+							"columnCompartment": {
+								"$ref": "AAAAAAGeghgkTB4zdZY="
+							}
+						},
+						{
+							"_type": "ERDEntityView",
+							"_id": "AAAAAAGeghktbB5dlfc=",
+							"_parent": {
+								"$ref": "AAAAAAGeghab9B38D3U="
+							},
+							"model": {
+								"$ref": "AAAAAAGeghktbB5bPow="
+							},
+							"subViews": [
+								{
+									"_type": "LabelView",
+									"_id": "AAAAAAGeghktbB5eIJU=",
+									"_parent": {
+										"$ref": "AAAAAAGeghktbB5dlfc="
+									},
+									"font": "Arial;13;1",
+									"left": 296,
+									"top": 693,
+									"width": 186.06982421875,
+									"height": 13,
+									"text": "Clients"
+								},
+								{
+									"_type": "ERDColumnCompartmentView",
+									"_id": "AAAAAAGeghktbB5f0sQ=",
+									"_parent": {
+										"$ref": "AAAAAAGeghktbB5dlfc="
+									},
+									"model": {
+										"$ref": "AAAAAAGeghktbB5bPow="
+									},
+									"subViews": [
+										{
+											"_type": "ERDColumnView",
+											"_id": "AAAAAAGeghlY+B5rIwE=",
+											"_parent": {
+												"$ref": "AAAAAAGeghktbB5f0sQ="
+											},
+											"model": {
+												"$ref": "AAAAAAGeghlY8h5o6oI="
+											},
+											"font": "Arial;13;0",
+											"left": 301,
+											"top": 716,
+											"width": 176.06982421875,
+											"height": 13
+										},
+										{
+											"_type": "ERDColumnView",
+											"_id": "AAAAAAGeghlwjR5yl/o=",
+											"_parent": {
+												"$ref": "AAAAAAGeghktbB5f0sQ="
+											},
+											"model": {
+												"$ref": "AAAAAAGeghlwih5vQJc="
+											},
+											"font": "Arial;13;0",
+											"left": 301,
+											"top": 731,
+											"width": 176.06982421875,
+											"height": 13
+										},
+										{
+											"_type": "ERDColumnView",
+											"_id": "AAAAAAGeghmb+B55huU=",
+											"_parent": {
+												"$ref": "AAAAAAGeghktbB5f0sQ="
+											},
+											"model": {
+												"$ref": "AAAAAAGeghmb9R52Gis="
+											},
+											"font": "Arial;13;0",
+											"left": 301,
+											"top": 746,
+											"width": 176.06982421875,
+											"height": 13
+										}
+									],
+									"font": "Arial;13;0",
+									"left": 296,
+									"top": 711,
+									"width": 186.06982421875,
+									"height": 53
+								}
+							],
+							"font": "Arial;13;0",
+							"left": 296,
+							"top": 688,
+							"width": 186.06982421875,
+							"height": 76,
+							"nameLabel": {
+								"$ref": "AAAAAAGeghktbB5eIJU="
+							},
+							"columnCompartment": {
+								"$ref": "AAAAAAGeghktbB5f0sQ="
+							}
+						},
+						{
+							"_type": "ERDEntityView",
+							"_id": "AAAAAAGeghoXnR6DRpo=",
+							"_parent": {
+								"$ref": "AAAAAAGeghab9B38D3U="
+							},
+							"model": {
+								"$ref": "AAAAAAGeghoXnR6BR80="
+							},
+							"subViews": [
+								{
+									"_type": "LabelView",
+									"_id": "AAAAAAGeghoXnR6Eh+8=",
+									"_parent": {
+										"$ref": "AAAAAAGeghoXnR6DRpo="
+									},
+									"font": "Arial;13;1",
+									"left": 488,
+									"top": 429,
+									"width": 266.22802734375,
+									"height": 13,
+									"text": "Orders"
+								},
+								{
+									"_type": "ERDColumnCompartmentView",
+									"_id": "AAAAAAGeghoXnR6FsYE=",
+									"_parent": {
+										"$ref": "AAAAAAGeghoXnR6DRpo="
+									},
+									"model": {
+										"$ref": "AAAAAAGeghoXnR6BR80="
+									},
+									"subViews": [
+										{
+											"_type": "ERDColumnView",
+											"_id": "AAAAAAGegho4wR6RVug=",
+											"_parent": {
+												"$ref": "AAAAAAGeghoXnR6FsYE="
+											},
+											"model": {
+												"$ref": "AAAAAAGegho4uh6O3Nw="
+											},
+											"font": "Arial;13;0",
+											"left": 493,
+											"top": 452,
+											"width": 256.22802734375,
+											"height": 13
+										},
+										{
+											"_type": "ERDColumnView",
+											"_id": "AAAAAAGeghpfsR6Y5LA=",
+											"_parent": {
+												"$ref": "AAAAAAGeghoXnR6FsYE="
+											},
+											"model": {
+												"$ref": "AAAAAAGeghpfrh6VDLw="
+											},
+											"font": "Arial;13;0",
+											"left": 493,
+											"top": 467,
+											"width": 256.22802734375,
+											"height": 13
+										},
+										{
+											"_type": "ERDColumnView",
+											"_id": "AAAAAAGeghp5UB6f0tc=",
+											"_parent": {
+												"$ref": "AAAAAAGeghoXnR6FsYE="
+											},
+											"model": {
+												"$ref": "AAAAAAGeghp5TB6cEoY="
+											},
+											"font": "Arial;13;0",
+											"left": 493,
+											"top": 482,
+											"width": 256.22802734375,
+											"height": 13
+										},
+										{
+											"_type": "ERDColumnView",
+											"_id": "AAAAAAGeghqTYx6mpUg=",
+											"_parent": {
+												"$ref": "AAAAAAGeghoXnR6FsYE="
+											},
+											"model": {
+												"$ref": "AAAAAAGeghqTYB6j7UQ="
+											},
+											"font": "Arial;13;0",
+											"left": 493,
+											"top": 497,
+											"width": 256.22802734375,
+											"height": 13
+										},
+										{
+											"_type": "ERDColumnView",
+											"_id": "AAAAAAGeghq5gR6uI6A=",
+											"_parent": {
+												"$ref": "AAAAAAGeghoXnR6FsYE="
+											},
+											"model": {
+												"$ref": "AAAAAAGeghq5fR6rNUc="
+											},
+											"font": "Arial;13;0",
+											"left": 493,
+											"top": 512,
+											"width": 256.22802734375,
+											"height": 13
+										},
+										{
+											"_type": "ERDColumnView",
+											"_id": "AAAAAAGeghrwhR61Xzk=",
+											"_parent": {
+												"$ref": "AAAAAAGeghoXnR6FsYE="
+											},
+											"model": {
+												"$ref": "AAAAAAGeghrwgh6yCgc="
+											},
+											"font": "Arial;13;0",
+											"left": 493,
+											"top": 527,
+											"width": 256.22802734375,
+											"height": 13
+										},
+										{
+											"_type": "ERDColumnView",
+											"_id": "AAAAAAGegh0+Fh69j6Y=",
+											"_parent": {
+												"$ref": "AAAAAAGeghoXnR6FsYE="
+											},
+											"model": {
+												"$ref": "AAAAAAGegh0+EB66FMU="
+											},
+											"font": "Arial;13;0",
+											"left": 493,
+											"top": 542,
+											"width": 256.22802734375,
+											"height": 13
+										}
+									],
+									"font": "Arial;13;0",
+									"left": 488,
+									"top": 447,
+									"width": 266.22802734375,
+									"height": 113
+								}
+							],
+							"font": "Arial;13;0",
+							"left": 488,
+							"top": 424,
+							"width": 266.22802734375,
+							"height": 136,
+							"nameLabel": {
+								"$ref": "AAAAAAGeghoXnR6Eh+8="
+							},
+							"columnCompartment": {
+								"$ref": "AAAAAAGeghoXnR6FsYE="
+							}
+						},
+						{
+							"_type": "ERDEntityView",
+							"_id": "AAAAAAGegh3H2R7HKJs=",
+							"_parent": {
+								"$ref": "AAAAAAGeghab9B38D3U="
+							},
+							"model": {
+								"$ref": "AAAAAAGegh3H2R7F2z0="
+							},
+							"subViews": [
+								{
+									"_type": "LabelView",
+									"_id": "AAAAAAGegh3H2R7InFg=",
+									"_parent": {
+										"$ref": "AAAAAAGegh3H2R7HKJs="
+									},
+									"font": "Arial;13;1",
+									"left": 312,
+									"top": 581,
+									"width": 164.392578125,
+									"height": 13,
+									"text": "Parts"
+								},
+								{
+									"_type": "ERDColumnCompartmentView",
+									"_id": "AAAAAAGegh3H2R7J9EQ=",
+									"_parent": {
+										"$ref": "AAAAAAGegh3H2R7HKJs="
+									},
+									"model": {
+										"$ref": "AAAAAAGegh3H2R7F2z0="
+									},
+									"subViews": [
+										{
+											"_type": "ERDColumnView",
+											"_id": "AAAAAAGegh3j5h7VbUE=",
+											"_parent": {
+												"$ref": "AAAAAAGegh3H2R7J9EQ="
+											},
+											"model": {
+												"$ref": "AAAAAAGegh3j4B7S6ME="
+											},
+											"font": "Arial;13;0",
+											"left": 317,
+											"top": 604,
+											"width": 154.392578125,
+											"height": 13
+										},
+										{
+											"_type": "ERDColumnView",
+											"_id": "AAAAAAGegh4Q8h8OYSU=",
+											"_parent": {
+												"$ref": "AAAAAAGegh3H2R7J9EQ="
+											},
+											"model": {
+												"$ref": "AAAAAAGegh4Q7x8Lk20="
+											},
+											"font": "Arial;13;0",
+											"left": 317,
+											"top": 619,
+											"width": 154.392578125,
+											"height": 13
+										},
+										{
+											"_type": "ERDColumnView",
+											"_id": "AAAAAAGegh41KB8VjEs=",
+											"_parent": {
+												"$ref": "AAAAAAGegh3H2R7J9EQ="
+											},
+											"model": {
+												"$ref": "AAAAAAGegh41JR8SOIk="
+											},
+											"font": "Arial;13;0",
+											"left": 317,
+											"top": 634,
+											"width": 154.392578125,
+											"height": 13
+										}
+									],
+									"font": "Arial;13;0",
+									"left": 312,
+									"top": 599,
+									"width": 164.392578125,
+									"height": 53
+								}
+							],
+							"font": "Arial;13;0",
+							"left": 312,
+							"top": 576,
+							"width": 164.392578125,
+							"height": 76,
+							"nameLabel": {
+								"$ref": "AAAAAAGegh3H2R7InFg="
+							},
+							"columnCompartment": {
+								"$ref": "AAAAAAGegh3H2R7J9EQ="
+							}
+						},
+						{
+							"_type": "ERDEntityView",
+							"_id": "AAAAAAGegh7GHx8df0g=",
+							"_parent": {
+								"$ref": "AAAAAAGeghab9B38D3U="
+							},
+							"model": {
+								"$ref": "AAAAAAGegh7GHx8bloU="
+							},
+							"subViews": [
+								{
+									"_type": "LabelView",
+									"_id": "AAAAAAGegh7GHx8eTEo=",
+									"_parent": {
+										"$ref": "AAAAAAGegh7GHx8df0g="
+									},
+									"font": "Arial;13;1",
+									"left": 488,
+									"top": 285,
+									"width": 263.34619140625,
+									"height": 13,
+									"text": "Shifts"
+								},
+								{
+									"_type": "ERDColumnCompartmentView",
+									"_id": "AAAAAAGegh7GHx8fBgA=",
+									"_parent": {
+										"$ref": "AAAAAAGegh7GHx8df0g="
+									},
+									"model": {
+										"$ref": "AAAAAAGegh7GHx8bloU="
+									},
+									"subViews": [
+										{
+											"_type": "ERDColumnView",
+											"_id": "AAAAAAGegh7pOB8rrWk=",
+											"_parent": {
+												"$ref": "AAAAAAGegh7GHx8fBgA="
+											},
+											"model": {
+												"$ref": "AAAAAAGegh7pMR8odaQ="
+											},
+											"font": "Arial;13;0",
+											"left": 493,
+											"top": 308,
+											"width": 253.34619140625,
+											"height": 13
+										},
+										{
+											"_type": "ERDColumnView",
+											"_id": "AAAAAAGegh8BUR8yJNM=",
+											"_parent": {
+												"$ref": "AAAAAAGegh7GHx8fBgA="
+											},
+											"model": {
+												"$ref": "AAAAAAGegh8BTR8v0BI="
+											},
+											"font": "Arial;13;0",
+											"left": 493,
+											"top": 323,
+											"width": 253.34619140625,
+											"height": 13
+										},
+										{
+											"_type": "ERDColumnView",
+											"_id": "AAAAAAGegh8pXB85bdI=",
+											"_parent": {
+												"$ref": "AAAAAAGegh7GHx8fBgA="
+											},
+											"model": {
+												"$ref": "AAAAAAGegh8pWB82q7k="
+											},
+											"font": "Arial;13;0",
+											"left": 493,
+											"top": 338,
+											"width": 253.34619140625,
+											"height": 13
+										},
+										{
+											"_type": "ERDColumnView",
+											"_id": "AAAAAAGegh9PyB9A2SM=",
+											"_parent": {
+												"$ref": "AAAAAAGegh7GHx8fBgA="
+											},
+											"model": {
+												"$ref": "AAAAAAGegh9PxR890xY="
+											},
+											"font": "Arial;13;0",
+											"left": 493,
+											"top": 353,
+											"width": 253.34619140625,
+											"height": 13
+										},
+										{
+											"_type": "ERDColumnView",
+											"_id": "AAAAAAGegh9xIB9HrE0=",
+											"_parent": {
+												"$ref": "AAAAAAGegh7GHx8fBgA="
+											},
+											"model": {
+												"$ref": "AAAAAAGegh9xGx9EcVM="
+											},
+											"font": "Arial;13;0",
+											"left": 493,
+											"top": 368,
+											"width": 253.34619140625,
+											"height": 13
+										}
+									],
+									"font": "Arial;13;0",
+									"left": 488,
+									"top": 303,
+									"width": 263.34619140625,
+									"height": 83
+								}
+							],
+							"font": "Arial;13;0",
+							"left": 488,
+							"top": 280,
+							"width": 263.34619140625,
+							"height": 106,
+							"nameLabel": {
+								"$ref": "AAAAAAGegh7GHx8eTEo="
+							},
+							"columnCompartment": {
+								"$ref": "AAAAAAGegh7GHx8fBgA="
+							}
+						},
+						{
+							"_type": "ERDEntityView",
+							"_id": "AAAAAAGegh/yjB9Nj1w=",
+							"_parent": {
+								"$ref": "AAAAAAGeghab9B38D3U="
+							},
+							"model": {
+								"$ref": "AAAAAAGegh/yjB9LmCA="
+							},
+							"subViews": [
+								{
+									"_type": "LabelView",
+									"_id": "AAAAAAGegh/yjB9OxZA=",
+									"_parent": {
+										"$ref": "AAAAAAGegh/yjB9Nj1w="
+									},
+									"font": "Arial;13;1",
+									"left": 264,
+									"top": 285,
+									"width": 160.04443359375,
+									"height": 13,
+									"text": "shift_assignments"
+								},
+								{
+									"_type": "ERDColumnCompartmentView",
+									"_id": "AAAAAAGegh/yjB9P638=",
+									"_parent": {
+										"$ref": "AAAAAAGegh/yjB9Nj1w="
+									},
+									"model": {
+										"$ref": "AAAAAAGegh/yjB9LmCA="
+									},
+									"subViews": [
+										{
+											"_type": "ERDColumnView",
+											"_id": "AAAAAAGegiAt4h9bFBU=",
+											"_parent": {
+												"$ref": "AAAAAAGegh/yjB9P638="
+											},
+											"model": {
+												"$ref": "AAAAAAGegiAt2x9Y58Q="
+											},
+											"font": "Arial;13;0",
+											"left": 269,
+											"top": 308,
+											"width": 150.04443359375,
+											"height": 13
+										},
+										{
+											"_type": "ERDColumnView",
+											"_id": "AAAAAAGegiBHFR9idqk=",
+											"_parent": {
+												"$ref": "AAAAAAGegh/yjB9P638="
+											},
+											"model": {
+												"$ref": "AAAAAAGegiBHEB9fV60="
+											},
+											"font": "Arial;13;0",
+											"left": 269,
+											"top": 323,
+											"width": 150.04443359375,
+											"height": 13
+										},
+										{
+											"_type": "ERDColumnView",
+											"_id": "AAAAAAGegiBtwh9pWwY=",
+											"_parent": {
+												"$ref": "AAAAAAGegh/yjB9P638="
+											},
+											"model": {
+												"$ref": "AAAAAAGegiBtvh9mAgw="
+											},
+											"font": "Arial;13;0",
+											"left": 269,
+											"top": 338,
+											"width": 150.04443359375,
+											"height": 13
+										}
+									],
+									"font": "Arial;13;0",
+									"left": 264,
+									"top": 303,
+									"width": 160.04443359375,
+									"height": 53
+								}
+							],
+							"font": "Arial;13;0",
+							"left": 264,
+							"top": 280,
+							"width": 160.04443359375,
+							"height": 76,
+							"nameLabel": {
+								"$ref": "AAAAAAGegh/yjB9OxZA="
+							},
+							"columnCompartment": {
+								"$ref": "AAAAAAGegh/yjB9P638="
+							}
+						},
+						{
+							"_type": "ERDEntityView",
+							"_id": "AAAAAAGegiCsyh9y2cs=",
+							"_parent": {
+								"$ref": "AAAAAAGeghab9B38D3U="
+							},
+							"model": {
+								"$ref": "AAAAAAGegiCsyh9wk4M="
+							},
+							"subViews": [
+								{
+									"_type": "LabelView",
+									"_id": "AAAAAAGegiCsyh9z2KU=",
+									"_parent": {
+										"$ref": "AAAAAAGegiCsyh9y2cs="
+									},
+									"font": "Arial;13;1",
+									"left": 872,
+									"top": 389,
+									"width": 466.34423828125,
+									"height": 13,
+									"text": "User"
+								},
+								{
+									"_type": "ERDColumnCompartmentView",
+									"_id": "AAAAAAGegiCsyh90yzQ=",
+									"_parent": {
+										"$ref": "AAAAAAGegiCsyh9y2cs="
+									},
+									"model": {
+										"$ref": "AAAAAAGegiCsyh9wk4M="
+									},
+									"subViews": [
+										{
+											"_type": "ERDColumnView",
+											"_id": "AAAAAAGegiDXhh+AoHE=",
+											"_parent": {
+												"$ref": "AAAAAAGegiCsyh90yzQ="
+											},
+											"model": {
+												"$ref": "AAAAAAGegiDXfx99XKE="
+											},
+											"font": "Arial;13;0",
+											"left": 877,
+											"top": 412,
+											"width": 456.34423828125,
+											"height": 13
+										},
+										{
+											"_type": "ERDColumnView",
+											"_id": "AAAAAAGegiDuZx+HVmA=",
+											"_parent": {
+												"$ref": "AAAAAAGegiCsyh90yzQ="
+											},
+											"model": {
+												"$ref": "AAAAAAGegiDuYh+EaXU="
+											},
+											"font": "Arial;13;0",
+											"left": 877,
+											"top": 427,
+											"width": 456.34423828125,
+											"height": 13
+										},
+										{
+											"_type": "ERDColumnView",
+											"_id": "AAAAAAGegiEZxR+OQMY=",
+											"_parent": {
+												"$ref": "AAAAAAGegiCsyh90yzQ="
+											},
+											"model": {
+												"$ref": "AAAAAAGegiEZwB+LCGw="
+											},
+											"font": "Arial;13;0",
+											"left": 877,
+											"top": 442,
+											"width": 456.34423828125,
+											"height": 13
+										},
+										{
+											"_type": "ERDColumnView",
+											"_id": "AAAAAAGegiFF+R+Vyyk=",
+											"_parent": {
+												"$ref": "AAAAAAGegiCsyh90yzQ="
+											},
+											"model": {
+												"$ref": "AAAAAAGegiFF9R+Sc/A="
+											},
+											"font": "Arial;13;0",
+											"left": 877,
+											"top": 457,
+											"width": 456.34423828125,
+											"height": 13
+										},
+										{
+											"_type": "ERDColumnView",
+											"_id": "AAAAAAGegiJ17R+dzoE=",
+											"_parent": {
+												"$ref": "AAAAAAGegiCsyh90yzQ="
+											},
+											"model": {
+												"$ref": "AAAAAAGegiJ15h+a2NA="
+											},
+											"font": "Arial;13;0",
+											"left": 877,
+											"top": 472,
+											"width": 456.34423828125,
+											"height": 13
+										},
+										{
+											"_type": "ERDColumnView",
+											"_id": "AAAAAAGegiLFZh+kwzY=",
+											"_parent": {
+												"$ref": "AAAAAAGegiCsyh90yzQ="
+											},
+											"model": {
+												"$ref": "AAAAAAGegiLFYR+hIWk="
+											},
+											"font": "Arial;13;0",
+											"left": 877,
+											"top": 487,
+											"width": 456.34423828125,
+											"height": 13
+										},
+										{
+											"_type": "ERDColumnView",
+											"_id": "AAAAAAGehuDcOuf8aX8=",
+											"_parent": {
+												"$ref": "AAAAAAGegiCsyh90yzQ="
+											},
+											"model": {
+												"$ref": "AAAAAAGehuDcLuf5A8U="
+											},
+											"font": "Arial;13;0",
+											"left": 877,
+											"top": 502,
+											"width": 456.34423828125,
+											"height": 13
+										}
+									],
+									"font": "Arial;13;0",
+									"left": 872,
+									"top": 407,
+									"width": 466.34423828125,
+									"height": 113
+								}
+							],
+							"font": "Arial;13;0",
+							"left": 872,
+							"top": 384,
+							"width": 466.34423828125,
+							"height": 136,
+							"nameLabel": {
+								"$ref": "AAAAAAGegiCsyh9z2KU="
+							},
+							"columnCompartment": {
+								"$ref": "AAAAAAGegiCsyh90yzQ="
+							}
+						},
+						{
+							"_type": "ERDRelationshipView",
+							"_id": "AAAAAAGegiVz/h/XWqc=",
+							"_parent": {
+								"$ref": "AAAAAAGeghab9B38D3U="
+							},
+							"model": {
+								"$ref": "AAAAAAGegiVz/h/T8nY="
+							},
+							"subViews": [
+								{
+									"_type": "EdgeLabelView",
+									"_id": "AAAAAAGegiVz/h/Yh/Q=",
+									"_parent": {
+										"$ref": "AAAAAAGegiVz/h/XWqc="
+									},
+									"visible": false,
+									"font": "Arial;13;0",
+									"left": 454,
+									"top": 335,
+									"height": 13,
+									"alpha": 1.5707963267948966,
+									"distance": 15,
+									"hostEdge": {
+										"$ref": "AAAAAAGegiVz/h/XWqc="
+									},
+									"edgePosition": 1
+								},
+								{
+									"_type": "EdgeLabelView",
+									"_id": "AAAAAAGegiVz/h/ZgGI=",
+									"_parent": {
+										"$ref": "AAAAAAGegiVz/h/XWqc="
+									},
+									"font": "Arial;13;0",
+									"left": 462,
+									"top": 334,
+									"height": 13,
+									"alpha": 0.5235987755982988,
+									"distance": 30,
+									"hostEdge": {
+										"$ref": "AAAAAAGegiVz/h/XWqc="
+									},
+									"edgePosition": 2
+								},
+								{
+									"_type": "EdgeLabelView",
+									"_id": "AAAAAAGegiVz/h/aUFk=",
+									"_parent": {
+										"$ref": "AAAAAAGegiVz/h/XWqc="
+									},
+									"font": "Arial;13;0",
+									"left": 448,
+									"top": 334,
+									"height": 13,
+									"alpha": -0.5235987755982988,
+									"distance": 30,
+									"hostEdge": {
+										"$ref": "AAAAAAGegiVz/h/XWqc="
+									}
+								}
+							],
+							"font": "Arial;13;0",
+							"head": {
+								"$ref": "AAAAAAGegh/yjB9Nj1w="
+							},
+							"tail": {
+								"$ref": "AAAAAAGegh7GHx8df0g="
+							},
+							"lineStyle": 2,
+							"points": "488:326;423:326",
+							"nameLabel": {
+								"$ref": "AAAAAAGegiVz/h/Yh/Q="
+							},
+							"tailNameLabel": {
+								"$ref": "AAAAAAGegiVz/h/ZgGI="
+							},
+							"headNameLabel": {
+								"$ref": "AAAAAAGegiVz/h/aUFk="
+							}
+						},
+						{
+							"_type": "ERDRelationshipView",
+							"_id": "AAAAAAGegiYQDx/tIRA=",
+							"_parent": {
+								"$ref": "AAAAAAGeghab9B38D3U="
+							},
+							"model": {
+								"$ref": "AAAAAAGegiYQDx/p+iE="
+							},
+							"subViews": [
+								{
+									"_type": "EdgeLabelView",
+									"_id": "AAAAAAGegiYQDx/uzzY=",
+									"_parent": {
+										"$ref": "AAAAAAGegiYQDx/tIRA="
+									},
+									"visible": false,
+									"font": "Arial;13;0",
+									"left": 769,
+									"top": 401,
+									"height": 13,
+									"alpha": 1.5707963267948966,
+									"distance": 15,
+									"hostEdge": {
+										"$ref": "AAAAAAGegiYQDx/tIRA="
+									},
+									"edgePosition": 1
+								},
+								{
+									"_type": "EdgeLabelView",
+									"_id": "AAAAAAGegiYQDx/vfZA=",
+									"_parent": {
+										"$ref": "AAAAAAGegiYQDx/tIRA="
+									},
+									"font": "Arial;13;0",
+									"left": 778,
+									"top": 483,
+									"height": 13,
+									"alpha": 0.5235987755982988,
+									"distance": 30,
+									"hostEdge": {
+										"$ref": "AAAAAAGegiYQDx/tIRA="
+									},
+									"edgePosition": 2
+								},
+								{
+									"_type": "EdgeLabelView",
+									"_id": "AAAAAAGegiYQDx/wfFs=",
+									"_parent": {
+										"$ref": "AAAAAAGegiYQDx/tIRA="
+									},
+									"font": "Arial;13;0",
+									"left": 775,
+									"top": 320,
+									"height": 13,
+									"alpha": -0.5235987755982988,
+									"distance": 30,
+									"hostEdge": {
+										"$ref": "AAAAAAGegiYQDx/tIRA="
+									}
+								}
+							],
+							"font": "Arial;13;0",
+							"head": {
+								"$ref": "AAAAAAGegh7GHx8df0g="
+							},
+							"tail": {
+								"$ref": "AAAAAAGeghoXnR6DRpo="
+							},
+							"lineStyle": 2,
+							"points": "753:504;784:504;784:312;750:312",
+							"nameLabel": {
+								"$ref": "AAAAAAGegiYQDx/uzzY="
+							},
+							"tailNameLabel": {
+								"$ref": "AAAAAAGegiYQDx/vfZA="
+							},
+							"headNameLabel": {
+								"$ref": "AAAAAAGegiYQDx/wfFs="
+							}
+						},
+						{
+							"_type": "ERDRelationshipView",
+							"_id": "AAAAAAGegias5yApeE4=",
+							"_parent": {
+								"$ref": "AAAAAAGeghab9B38D3U="
+							},
+							"model": {
+								"$ref": "AAAAAAGegias5yAlsys="
+							},
+							"subViews": [
+								{
+									"_type": "EdgeLabelView",
+									"_id": "AAAAAAGegias6CAq2oU=",
+									"_parent": {
+										"$ref": "AAAAAAGegias5yApeE4="
+									},
+									"visible": false,
+									"font": "Arial;13;0",
+									"left": 528,
+									"top": 630,
+									"height": 13,
+									"alpha": 1.5707963267948966,
+									"distance": 15,
+									"hostEdge": {
+										"$ref": "AAAAAAGegias5yApeE4="
+									},
+									"edgePosition": 1
+								},
+								{
+									"_type": "EdgeLabelView",
+									"_id": "AAAAAAGegias6CArAQI=",
+									"_parent": {
+										"$ref": "AAAAAAGegias5yApeE4="
+									},
+									"font": "Arial;13;0",
+									"left": 558,
+									"top": 629,
+									"height": 13,
+									"alpha": 0.5235987755982988,
+									"distance": 30,
+									"hostEdge": {
+										"$ref": "AAAAAAGegias5yApeE4="
+									},
+									"edgePosition": 2
+								},
+								{
+									"_type": "EdgeLabelView",
+									"_id": "AAAAAAGegias6CAs2PI=",
+									"_parent": {
+										"$ref": "AAAAAAGegias5yApeE4="
+									},
+									"font": "Arial;13;0",
+									"left": 500,
+									"top": 629,
+									"height": 13,
+									"alpha": -0.5235987755982988,
+									"distance": 30,
+									"hostEdge": {
+										"$ref": "AAAAAAGegias5yApeE4="
+									}
+								}
+							],
+							"font": "Arial;13;0",
+							"head": {
+								"$ref": "AAAAAAGegh3H2R7HKJs="
+							},
+							"tail": {
+								"$ref": "AAAAAAGeghaiLh4CNkA="
+							},
+							"lineStyle": 2,
+							"points": "584:621;475:621",
+							"nameLabel": {
+								"$ref": "AAAAAAGegias6CAq2oU="
+							},
+							"tailNameLabel": {
+								"$ref": "AAAAAAGegias6CArAQI="
+							},
+							"headNameLabel": {
+								"$ref": "AAAAAAGegias6CAs2PI="
+							}
+						},
+						{
+							"_type": "ERDRelationshipView",
+							"_id": "AAAAAAGegib3byBAOk0=",
+							"_parent": {
+								"$ref": "AAAAAAGeghab9B38D3U="
+							},
+							"model": {
+								"$ref": "AAAAAAGegib3byA875E="
+							},
+							"subViews": [
+								{
+									"_type": "EdgeLabelView",
+									"_id": "AAAAAAGegib3byBB0kQ=",
+									"_parent": {
+										"$ref": "AAAAAAGegib3byBAOk0="
+									},
+									"visible": false,
+									"font": "Arial;13;0",
+									"left": 511,
+									"top": 739,
+									"height": 13,
+									"alpha": 1.5707963267948966,
+									"distance": 15,
+									"hostEdge": {
+										"$ref": "AAAAAAGegib3byBAOk0="
+									},
+									"edgePosition": 1
+								},
+								{
+									"_type": "EdgeLabelView",
+									"_id": "AAAAAAGegib3cCBCBms=",
+									"_parent": {
+										"$ref": "AAAAAAGegib3byBAOk0="
+									},
+									"font": "Arial;13;0",
+									"left": 518,
+									"top": 738,
+									"height": 13,
+									"alpha": 0.5235987755982988,
+									"distance": 30,
+									"hostEdge": {
+										"$ref": "AAAAAAGegib3byBAOk0="
+									},
+									"edgePosition": 2
+								},
+								{
+									"_type": "EdgeLabelView",
+									"_id": "AAAAAAGegib3cCBD18o=",
+									"_parent": {
+										"$ref": "AAAAAAGegib3byBAOk0="
+									},
+									"font": "Arial;13;0",
+									"left": 506,
+									"top": 738,
+									"height": 13,
+									"alpha": -0.5235987755982988,
+									"distance": 30,
+									"hostEdge": {
+										"$ref": "AAAAAAGegib3byBAOk0="
+									}
+								}
+							],
+							"font": "Arial;13;0",
+							"head": {
+								"$ref": "AAAAAAGeghktbB5dlfc="
+							},
+							"tail": {
+								"$ref": "AAAAAAGeghgkSx4x+Qg="
+							},
+							"lineStyle": 2,
+							"points": "544:730;481:730",
+							"nameLabel": {
+								"$ref": "AAAAAAGegib3byBB0kQ="
+							},
+							"tailNameLabel": {
+								"$ref": "AAAAAAGegib3cCBCBms="
+							},
+							"headNameLabel": {
+								"$ref": "AAAAAAGegib3cCBD18o="
+							}
+						},
+						{
+							"_type": "ERDRelationshipView",
+							"_id": "AAAAAAGegifLESBUEhs=",
+							"_parent": {
+								"$ref": "AAAAAAGeghab9B38D3U="
+							},
+							"model": {
+								"$ref": "AAAAAAGegifLECBQYTc="
+							},
+							"subViews": [
+								{
+									"_type": "EdgeLabelView",
+									"_id": "AAAAAAGegifLESBVM/4=",
+									"_parent": {
+										"$ref": "AAAAAAGegifLESBUEhs="
+									},
+									"visible": false,
+									"font": "Arial;13;0",
+									"left": 807,
+									"top": 585,
+									"height": 13,
+									"alpha": 1.5707963267948966,
+									"distance": 15,
+									"hostEdge": {
+										"$ref": "AAAAAAGegifLESBUEhs="
+									},
+									"edgePosition": 1
+								},
+								{
+									"_type": "EdgeLabelView",
+									"_id": "AAAAAAGegifLESBWhFc=",
+									"_parent": {
+										"$ref": "AAAAAAGegifLESBUEhs="
+									},
+									"font": "Arial;13;0",
+									"left": 778,
+									"top": 443,
+									"height": 13,
+									"alpha": 0.5235987755982988,
+									"distance": 30,
+									"hostEdge": {
+										"$ref": "AAAAAAGegifLESBUEhs="
+									},
+									"edgePosition": 2
+								},
+								{
+									"_type": "EdgeLabelView",
+									"_id": "AAAAAAGegifLESBX5Ho=",
+									"_parent": {
+										"$ref": "AAAAAAGegifLESBUEhs="
+									},
+									"font": "Arial;13;0",
+									"left": 771,
+									"top": 728,
+									"height": 13,
+									"alpha": -0.5235987755982988,
+									"distance": 30,
+									"hostEdge": {
+										"$ref": "AAAAAAGegifLESBUEhs="
+									}
+								}
+							],
+							"font": "Arial;13;0",
+							"head": {
+								"$ref": "AAAAAAGeghgkSx4x+Qg="
+							},
+							"tail": {
+								"$ref": "AAAAAAGeghoXnR6DRpo="
+							},
+							"lineStyle": 2,
+							"points": "753:464;792:464;792:720;746:720",
+							"nameLabel": {
+								"$ref": "AAAAAAGegifLESBVM/4="
+							},
+							"tailNameLabel": {
+								"$ref": "AAAAAAGegifLESBWhFc="
+							},
+							"headNameLabel": {
+								"$ref": "AAAAAAGegifLESBX5Ho="
+							}
+						},
+						{
+							"_type": "ERDRelationshipView",
+							"_id": "AAAAAAGegiiXpyCP0DQ=",
+							"_parent": {
+								"$ref": "AAAAAAGeghab9B38D3U="
+							},
+							"model": {
+								"$ref": "AAAAAAGegiiXpiCLQik="
+							},
+							"subViews": [
+								{
+									"_type": "EdgeLabelView",
+									"_id": "AAAAAAGegiiXpyCQCV0=",
+									"_parent": {
+										"$ref": "AAAAAAGegiiXpyCP0DQ="
+									},
+									"visible": false,
+									"font": "Arial;13;0",
+									"left": 785,
+									"top": 541,
+									"height": 13,
+									"alpha": 1.5707963267948966,
+									"distance": 15,
+									"hostEdge": {
+										"$ref": "AAAAAAGegiiXpyCP0DQ="
+									},
+									"edgePosition": 1
+								},
+								{
+									"_type": "EdgeLabelView",
+									"_id": "AAAAAAGegiiXpyCRmF4=",
+									"_parent": {
+										"$ref": "AAAAAAGegiiXpyCP0DQ="
+									},
+									"font": "Arial;13;0",
+									"left": 774,
+									"top": 587,
+									"height": 13,
+									"alpha": 0.5235987755982988,
+									"distance": 30,
+									"hostEdge": {
+										"$ref": "AAAAAAGegiiXpyCP0DQ="
+									},
+									"edgePosition": 2
+								},
+								{
+									"_type": "EdgeLabelView",
+									"_id": "AAAAAAGegiiXpyCSFk0=",
+									"_parent": {
+										"$ref": "AAAAAAGegiiXpyCP0DQ="
+									},
+									"font": "Arial;13;0",
+									"left": 778,
+									"top": 496,
+									"height": 13,
+									"alpha": -0.5235987755982988,
+									"distance": 30,
+									"hostEdge": {
+										"$ref": "AAAAAAGegiiXpyCP0DQ="
+									}
+								}
+							],
+							"font": "Arial;13;0",
+							"head": {
+								"$ref": "AAAAAAGeghoXnR6DRpo="
+							},
+							"tail": {
+								"$ref": "AAAAAAGeghaiLh4CNkA="
+							},
+							"lineStyle": 2,
+							"points": "749:608;800:608;800:488;753:488",
+							"nameLabel": {
+								"$ref": "AAAAAAGegiiXpyCQCV0="
+							},
+							"tailNameLabel": {
+								"$ref": "AAAAAAGegiiXpyCRmF4="
+							},
+							"headNameLabel": {
+								"$ref": "AAAAAAGegiiXpyCSFk0="
+							}
+						},
+						{
+							"_type": "ERDRelationshipView",
+							"_id": "AAAAAAGegilDviCp0mw=",
+							"_parent": {
+								"$ref": "AAAAAAGeghab9B38D3U="
+							},
+							"model": {
+								"$ref": "AAAAAAGegilDviCltW0="
+							},
+							"subViews": [
+								{
+									"_type": "EdgeLabelView",
+									"_id": "AAAAAAGegilDviCq0gw=",
+									"_parent": {
+										"$ref": "AAAAAAGegilDviCp0mw="
+									},
+									"visible": false,
+									"font": "Arial;13;0",
+									"left": 441,
+									"top": 373,
+									"height": 13,
+									"alpha": 1.5707963267948966,
+									"distance": 15,
+									"hostEdge": {
+										"$ref": "AAAAAAGegilDviCp0mw="
+									},
+									"edgePosition": 1
+								},
+								{
+									"_type": "EdgeLabelView",
+									"_id": "AAAAAAGegilDvyCrFVs=",
+									"_parent": {
+										"$ref": "AAAAAAGegilDviCp0mw="
+									},
+									"font": "Arial;13;0",
+									"left": 846,
+									"top": 424,
+									"height": 13,
+									"alpha": 0.5235987755982988,
+									"distance": 30,
+									"hostEdge": {
+										"$ref": "AAAAAAGegilDviCp0mw="
+									},
+									"edgePosition": 2
+								},
+								{
+									"_type": "EdgeLabelView",
+									"_id": "AAAAAAGegilDvyCsxmI=",
+									"_parent": {
+										"$ref": "AAAAAAGegilDviCp0mw="
+									},
+									"font": "Arial;13;0",
+									"left": 448,
+									"top": 352,
+									"height": 13,
+									"alpha": -0.5235987755982988,
+									"distance": 30,
+									"hostEdge": {
+										"$ref": "AAAAAAGegilDviCp0mw="
+									}
+								}
+							],
+							"font": "Arial;13;0",
+							"head": {
+								"$ref": "AAAAAAGegh/yjB9Nj1w="
+							},
+							"tail": {
+								"$ref": "AAAAAAGegiCsyh9y2cs="
+							},
+							"lineStyle": 2,
+							"points": "872:416;456:416;456:344;423:344",
+							"nameLabel": {
+								"$ref": "AAAAAAGegilDviCq0gw="
+							},
+							"tailNameLabel": {
+								"$ref": "AAAAAAGegilDvyCrFVs="
+							},
+							"headNameLabel": {
+								"$ref": "AAAAAAGegilDvyCsxmI="
+							}
+						},
+						{
+							"_type": "ERDRelationshipView",
+							"_id": "AAAAAAGegioR7iDMpTQ=",
+							"_parent": {
+								"$ref": "AAAAAAGeghab9B38D3U="
+							},
+							"model": {
+								"$ref": "AAAAAAGegioR7iDIuSg="
+							},
+							"subViews": [
+								{
+									"_type": "EdgeLabelView",
+									"_id": "AAAAAAGegioR7iDN2Zc=",
+									"_parent": {
+										"$ref": "AAAAAAGegioR7iDMpTQ="
+									},
+									"visible": false,
+									"font": "Arial;13;0",
+									"left": 811,
+									"top": 497,
+									"height": 13,
+									"alpha": 1.5707963267948966,
+									"distance": 15,
+									"hostEdge": {
+										"$ref": "AAAAAAGegioR7iDMpTQ="
+									},
+									"edgePosition": 1
+								},
+								{
+									"_type": "EdgeLabelView",
+									"_id": "AAAAAAGegioR7iDOLWA=",
+									"_parent": {
+										"$ref": "AAAAAAGegioR7iDMpTQ="
+									},
+									"font": "Arial;13;0",
+									"left": 846,
+									"top": 496,
+									"height": 13,
+									"alpha": 0.5235987755982988,
+									"distance": 30,
+									"hostEdge": {
+										"$ref": "AAAAAAGegioR7iDMpTQ="
+									},
+									"edgePosition": 2
+								},
+								{
+									"_type": "EdgeLabelView",
+									"_id": "AAAAAAGegioR7iDP65A=",
+									"_parent": {
+										"$ref": "AAAAAAGegioR7iDMpTQ="
+									},
+									"font": "Arial;13;0",
+									"left": 778,
+									"top": 496,
+									"height": 13,
+									"alpha": -0.5235987755982988,
+									"distance": 30,
+									"hostEdge": {
+										"$ref": "AAAAAAGegioR7iDMpTQ="
+									}
+								}
+							],
+							"font": "Arial;13;0",
+							"head": {
+								"$ref": "AAAAAAGeghoXnR6DRpo="
+							},
+							"tail": {
+								"$ref": "AAAAAAGegiCsyh9y2cs="
+							},
+							"lineStyle": 2,
+							"points": "872:488;753:488",
+							"nameLabel": {
+								"$ref": "AAAAAAGegioR7iDN2Zc="
+							},
+							"tailNameLabel": {
+								"$ref": "AAAAAAGegioR7iDOLWA="
+							},
+							"headNameLabel": {
+								"$ref": "AAAAAAGegioR7iDP65A="
+							}
+						}
+					]
+				},
+				{
+					"_type": "ERDEntity",
+					"_id": "AAAAAAGeghaiLh4APe4=",
+					"_parent": {
+						"$ref": "AAAAAAGeghab9B37nuo="
+					},
+					"name": "Order_parts",
+					"ownedElements": [
+						{
+							"_type": "ERDRelationship",
+							"_id": "AAAAAAGegias5yAlsys=",
+							"_parent": {
+								"$ref": "AAAAAAGeghaiLh4APe4="
+							},
+							"end1": {
+								"_type": "ERDRelationshipEnd",
+								"_id": "AAAAAAGegias5yAmt04=",
+								"_parent": {
+									"$ref": "AAAAAAGegias5yAlsys="
+								},
+								"reference": {
+									"$ref": "AAAAAAGeghaiLh4APe4="
+								}
+							},
+							"end2": {
+								"_type": "ERDRelationshipEnd",
+								"_id": "AAAAAAGegias5yAnQHs=",
+								"_parent": {
+									"$ref": "AAAAAAGegias5yAlsys="
+								},
+								"reference": {
+									"$ref": "AAAAAAGegh3H2R7F2z0="
+								},
+								"cardinality": "0..*"
+							}
+						},
+						{
+							"_type": "ERDRelationship",
+							"_id": "AAAAAAGegiiXpiCLQik=",
+							"_parent": {
+								"$ref": "AAAAAAGeghaiLh4APe4="
+							},
+							"end1": {
+								"_type": "ERDRelationshipEnd",
+								"_id": "AAAAAAGegiiXpiCMeKI=",
+								"_parent": {
+									"$ref": "AAAAAAGegiiXpiCLQik="
+								},
+								"reference": {
+									"$ref": "AAAAAAGeghaiLh4APe4="
+								}
+							},
+							"end2": {
+								"_type": "ERDRelationshipEnd",
+								"_id": "AAAAAAGegiiXpiCNXa8=",
+								"_parent": {
+									"$ref": "AAAAAAGegiiXpiCLQik="
+								},
+								"reference": {
+									"$ref": "AAAAAAGeghoXnR6BR80="
+								},
+								"cardinality": "0..*"
+							}
+						}
+					],
+					"columns": [
+						{
+							"_type": "ERDColumn",
+							"_id": "AAAAAAGeghbC8B4OXcI=",
+							"_parent": {
+								"$ref": "AAAAAAGeghaiLh4APe4="
+							},
+							"name": "id",
+							"type": "integer",
+							"length": "11",
+							"primaryKey": true
+						},
+						{
+							"_type": "ERDColumn",
+							"_id": "AAAAAAGeghb6sB4VCQ0=",
+							"_parent": {
+								"$ref": "AAAAAAGeghaiLh4APe4="
+							},
+							"name": "order_id",
+							"type": "integer",
+							"length": "11",
+							"foreignKey": true
+						},
+						{
+							"_type": "ERDColumn",
+							"_id": "AAAAAAGeghcg9h4cGXc=",
+							"_parent": {
+								"$ref": "AAAAAAGeghaiLh4APe4="
+							},
+							"name": "part_id",
+							"type": "integer",
+							"length": "11",
+							"foreignKey": true
+						},
+						{
+							"_type": "ERDColumn",
+							"_id": "AAAAAAGeghdBRh4jV3E=",
+							"_parent": {
+								"$ref": "AAAAAAGeghaiLh4APe4="
+							},
+							"name": "quantity",
+							"type": "integer",
+							"length": "11"
+						}
+					]
+				},
+				{
+					"_type": "ERDEntity",
+					"_id": "AAAAAAGeghgkSx4vnYI=",
+					"_parent": {
+						"$ref": "AAAAAAGeghab9B37nuo="
+					},
+					"name": "Cars",
+					"ownedElements": [
+						{
+							"_type": "ERDRelationship",
+							"_id": "AAAAAAGegib3byA875E=",
+							"_parent": {
+								"$ref": "AAAAAAGeghgkSx4vnYI="
+							},
+							"end1": {
+								"_type": "ERDRelationshipEnd",
+								"_id": "AAAAAAGegib3byA997w=",
+								"_parent": {
+									"$ref": "AAAAAAGegib3byA875E="
+								},
+								"reference": {
+									"$ref": "AAAAAAGeghgkSx4vnYI="
+								}
+							},
+							"end2": {
+								"_type": "ERDRelationshipEnd",
+								"_id": "AAAAAAGegib3byA+Uw4=",
+								"_parent": {
+									"$ref": "AAAAAAGegib3byA875E="
+								},
+								"reference": {
+									"$ref": "AAAAAAGeghktbB5bPow="
+								},
+								"cardinality": "0..*"
+							}
+						}
+					],
+					"columns": [
+						{
+							"_type": "ERDColumn",
+							"_id": "AAAAAAGeghg+fR48TM4=",
+							"_parent": {
+								"$ref": "AAAAAAGeghgkSx4vnYI="
+							},
+							"name": "id",
+							"type": "integer",
+							"length": "11",
+							"primaryKey": true
+						},
+						{
+							"_type": "ERDColumn",
+							"_id": "AAAAAAGeghhl1B5EvBg=",
+							"_parent": {
+								"$ref": "AAAAAAGeghgkSx4vnYI="
+							},
+							"name": "client_id",
+							"type": "integer",
+							"length": "11",
+							"foreignKey": true
+						},
+						{
+							"_type": "ERDColumn",
+							"_id": "AAAAAAGeghiYMx5LlC0=",
+							"_parent": {
+								"$ref": "AAAAAAGeghgkSx4vnYI="
+							},
+							"name": "model",
+							"type": "varchar",
+							"length": "50"
+						},
+						{
+							"_type": "ERDColumn",
+							"_id": "AAAAAAGeghi8eR5SAGw=",
+							"_parent": {
+								"$ref": "AAAAAAGeghgkSx4vnYI="
+							},
+							"name": "number_plate",
+							"type": "varchar",
+							"length": "20"
+						}
+					]
+				},
+				{
+					"_type": "ERDEntity",
+					"_id": "AAAAAAGeghktbB5bPow=",
+					"_parent": {
+						"$ref": "AAAAAAGeghab9B37nuo="
+					},
+					"name": "Clients",
+					"columns": [
+						{
+							"_type": "ERDColumn",
+							"_id": "AAAAAAGeghlY8h5o6oI=",
+							"_parent": {
+								"$ref": "AAAAAAGeghktbB5bPow="
+							},
+							"name": "id",
+							"type": "integer",
+							"length": "11",
+							"primaryKey": true
+						},
+						{
+							"_type": "ERDColumn",
+							"_id": "AAAAAAGeghlwih5vQJc=",
+							"_parent": {
+								"$ref": "AAAAAAGeghktbB5bPow="
+							},
+							"name": "full_name",
+							"type": "varchar",
+							"length": "100"
+						},
+						{
+							"_type": "ERDColumn",
+							"_id": "AAAAAAGeghmb9R52Gis=",
+							"_parent": {
+								"$ref": "AAAAAAGeghktbB5bPow="
+							},
+							"name": "phone",
+							"type": "varchar",
+							"length": "20"
+						}
+					]
+				},
+				{
+					"_type": "ERDEntity",
+					"_id": "AAAAAAGeghoXnR6BR80=",
+					"_parent": {
+						"$ref": "AAAAAAGeghab9B37nuo="
+					},
+					"name": "Orders",
+					"ownedElements": [
+						{
+							"_type": "ERDRelationship",
+							"_id": "AAAAAAGegiYQDx/p+iE=",
+							"_parent": {
+								"$ref": "AAAAAAGeghoXnR6BR80="
+							},
+							"end1": {
+								"_type": "ERDRelationshipEnd",
+								"_id": "AAAAAAGegiYQDx/qb8k=",
+								"_parent": {
+									"$ref": "AAAAAAGegiYQDx/p+iE="
+								},
+								"reference": {
+									"$ref": "AAAAAAGeghoXnR6BR80="
+								}
+							},
+							"end2": {
+								"_type": "ERDRelationshipEnd",
+								"_id": "AAAAAAGegiYQDx/rgMM=",
+								"_parent": {
+									"$ref": "AAAAAAGegiYQDx/p+iE="
+								},
+								"reference": {
+									"$ref": "AAAAAAGegh7GHx8bloU="
+								},
+								"cardinality": "0..*"
+							}
+						},
+						{
+							"_type": "ERDRelationship",
+							"_id": "AAAAAAGegifLECBQYTc=",
+							"_parent": {
+								"$ref": "AAAAAAGeghoXnR6BR80="
+							},
+							"end1": {
+								"_type": "ERDRelationshipEnd",
+								"_id": "AAAAAAGegifLECBRFKQ=",
+								"_parent": {
+									"$ref": "AAAAAAGegifLECBQYTc="
+								},
+								"reference": {
+									"$ref": "AAAAAAGeghoXnR6BR80="
+								}
+							},
+							"end2": {
+								"_type": "ERDRelationshipEnd",
+								"_id": "AAAAAAGegifLECBS6nA=",
+								"_parent": {
+									"$ref": "AAAAAAGegifLECBQYTc="
+								},
+								"reference": {
+									"$ref": "AAAAAAGeghgkSx4vnYI="
+								},
+								"cardinality": "0..*"
+							}
+						}
+					],
+					"columns": [
+						{
+							"_type": "ERDColumn",
+							"_id": "AAAAAAGegho4uh6O3Nw=",
+							"_parent": {
+								"$ref": "AAAAAAGeghoXnR6BR80="
+							},
+							"name": "id",
+							"type": "integer",
+							"length": "11",
+							"primaryKey": true
+						},
+						{
+							"_type": "ERDColumn",
+							"_id": "AAAAAAGeghpfrh6VDLw=",
+							"_parent": {
+								"$ref": "AAAAAAGeghoXnR6BR80="
+							},
+							"name": "car_id",
+							"type": "integer",
+							"length": "11",
+							"foreignKey": true
+						},
+						{
+							"_type": "ERDColumn",
+							"_id": "AAAAAAGeghp5TB6cEoY=",
+							"_parent": {
+								"$ref": "AAAAAAGeghoXnR6BR80="
+							},
+							"name": "user_id",
+							"type": "integer",
+							"length": "11",
+							"foreignKey": true
+						},
+						{
+							"_type": "ERDColumn",
+							"_id": "AAAAAAGeghqTYB6j7UQ=",
+							"_parent": {
+								"$ref": "AAAAAAGeghoXnR6BR80="
+							},
+							"name": "shift_id",
+							"type": "integer",
+							"length": "11",
+							"foreignKey": true
+						},
+						{
+							"_type": "ERDColumn",
+							"_id": "AAAAAAGeghq5fR6rNUc=",
+							"_parent": {
+								"$ref": "AAAAAAGeghoXnR6BR80="
+							},
+							"name": "description",
+							"type": "text",
+							"length": 0
+						},
+						{
+							"_type": "ERDColumn",
+							"_id": "AAAAAAGeghrwgh6yCgc=",
+							"_parent": {
+								"$ref": "AAAAAAGeghoXnR6BR80="
+							},
+							"name": "status",
+							"type": "enum NewProcessDone",
+							"length": 0
+						},
+						{
+							"_type": "ERDColumn",
+							"_id": "AAAAAAGegh0+EB66FMU=",
+							"_parent": {
+								"$ref": "AAAAAAGeghoXnR6BR80="
+							},
+							"name": "created_at",
+							"type": "datetime",
+							"length": 0
+						}
+					]
+				},
+				{
+					"_type": "ERDEntity",
+					"_id": "AAAAAAGegh3H2R7F2z0=",
+					"_parent": {
+						"$ref": "AAAAAAGeghab9B37nuo="
+					},
+					"name": "Parts",
+					"columns": [
+						{
+							"_type": "ERDColumn",
+							"_id": "AAAAAAGegh3j4B7S6ME=",
+							"_parent": {
+								"$ref": "AAAAAAGegh3H2R7F2z0="
+							},
+							"name": "id",
+							"type": "integer",
+							"length": "11",
+							"primaryKey": true
+						},
+						{
+							"_type": "ERDColumn",
+							"_id": "AAAAAAGegh4Q7x8Lk20=",
+							"_parent": {
+								"$ref": "AAAAAAGegh3H2R7F2z0="
+							},
+							"name": "name",
+							"type": "varchar",
+							"length": "100"
+						},
+						{
+							"_type": "ERDColumn",
+							"_id": "AAAAAAGegh41JR8SOIk=",
+							"_parent": {
+								"$ref": "AAAAAAGegh3H2R7F2z0="
+							},
+							"name": "price",
+							"type": "decimal",
+							"length": "10,2"
+						}
+					]
+				},
+				{
+					"_type": "ERDEntity",
+					"_id": "AAAAAAGegh3p8B7YSmg=",
+					"_parent": {
+						"$ref": "AAAAAAGeghab9B37nuo="
+					},
+					"name": "Entity1"
+				},
+				{
+					"_type": "ERDEntity",
+					"_id": "AAAAAAGegh7GHx8bloU=",
+					"_parent": {
+						"$ref": "AAAAAAGeghab9B37nuo="
+					},
+					"name": "Shifts",
+					"ownedElements": [
+						{
+							"_type": "ERDRelationship",
+							"_id": "AAAAAAGegiVz/h/T8nY=",
+							"_parent": {
+								"$ref": "AAAAAAGegh7GHx8bloU="
+							},
+							"end1": {
+								"_type": "ERDRelationshipEnd",
+								"_id": "AAAAAAGegiVz/h/UrT4=",
+								"_parent": {
+									"$ref": "AAAAAAGegiVz/h/T8nY="
+								},
+								"reference": {
+									"$ref": "AAAAAAGegh7GHx8bloU="
+								}
+							},
+							"end2": {
+								"_type": "ERDRelationshipEnd",
+								"_id": "AAAAAAGegiVz/h/VJio=",
+								"_parent": {
+									"$ref": "AAAAAAGegiVz/h/T8nY="
+								},
+								"reference": {
+									"$ref": "AAAAAAGegh/yjB9LmCA="
+								},
+								"cardinality": "0..*"
+							}
+						}
+					],
+					"columns": [
+						{
+							"_type": "ERDColumn",
+							"_id": "AAAAAAGegh7pMR8odaQ=",
+							"_parent": {
+								"$ref": "AAAAAAGegh7GHx8bloU="
+							},
+							"name": "id",
+							"type": "integer",
+							"length": "11"
+						},
+						{
+							"_type": "ERDColumn",
+							"_id": "AAAAAAGegh8BTR8v0BI=",
+							"_parent": {
+								"$ref": "AAAAAAGegh7GHx8bloU="
+							},
+							"name": "shift_date",
+							"type": "date",
+							"length": 0
+						},
+						{
+							"_type": "ERDColumn",
+							"_id": "AAAAAAGegh8pWB82q7k=",
+							"_parent": {
+								"$ref": "AAAAAAGegh7GHx8bloU="
+							},
+							"name": "start_time",
+							"type": "time",
+							"length": 0
+						},
+						{
+							"_type": "ERDColumn",
+							"_id": "AAAAAAGegh9PxR890xY=",
+							"_parent": {
+								"$ref": "AAAAAAGegh7GHx8bloU="
+							},
+							"name": "end_time",
+							"type": "time",
+							"length": 0
+						},
+						{
+							"_type": "ERDColumn",
+							"_id": "AAAAAAGegh9xGx9EcVM=",
+							"_parent": {
+								"$ref": "AAAAAAGegh7GHx8bloU="
+							},
+							"name": "status",
+							"type": "enum PlannedActiveClosed",
+							"length": 0
+						}
+					]
+				},
+				{
+					"_type": "ERDEntity",
+					"_id": "AAAAAAGegh/yjB9LmCA=",
+					"_parent": {
+						"$ref": "AAAAAAGeghab9B37nuo="
+					},
+					"name": "shift_assignments",
+					"columns": [
+						{
+							"_type": "ERDColumn",
+							"_id": "AAAAAAGegiAt2x9Y58Q=",
+							"_parent": {
+								"$ref": "AAAAAAGegh/yjB9LmCA="
+							},
+							"name": "id",
+							"type": "integer",
+							"length": "11",
+							"primaryKey": true
+						},
+						{
+							"_type": "ERDColumn",
+							"_id": "AAAAAAGegiBHEB9fV60=",
+							"_parent": {
+								"$ref": "AAAAAAGegh/yjB9LmCA="
+							},
+							"name": "shift_id",
+							"type": "integer",
+							"length": "11",
+							"foreignKey": true
+						},
+						{
+							"_type": "ERDColumn",
+							"_id": "AAAAAAGegiBtvh9mAgw=",
+							"_parent": {
+								"$ref": "AAAAAAGegh/yjB9LmCA="
+							},
+							"name": "user_id",
+							"type": "integer",
+							"length": "11",
+							"foreignKey": true
+						}
+					]
+				},
+				{
+					"_type": "ERDEntity",
+					"_id": "AAAAAAGegiCsyh9wk4M=",
+					"_parent": {
+						"$ref": "AAAAAAGeghab9B37nuo="
+					},
+					"name": "User",
+					"ownedElements": [
+						{
+							"_type": "ERDRelationship",
+							"_id": "AAAAAAGegilDviCltW0=",
+							"_parent": {
+								"$ref": "AAAAAAGegiCsyh9wk4M="
+							},
+							"end1": {
+								"_type": "ERDRelationshipEnd",
+								"_id": "AAAAAAGegilDviCm5U8=",
+								"_parent": {
+									"$ref": "AAAAAAGegilDviCltW0="
+								},
+								"reference": {
+									"$ref": "AAAAAAGegiCsyh9wk4M="
+								}
+							},
+							"end2": {
+								"_type": "ERDRelationshipEnd",
+								"_id": "AAAAAAGegilDviCn1Go=",
+								"_parent": {
+									"$ref": "AAAAAAGegilDviCltW0="
+								},
+								"reference": {
+									"$ref": "AAAAAAGegh/yjB9LmCA="
+								},
+								"cardinality": "0..*"
+							}
+						},
+						{
+							"_type": "ERDRelationship",
+							"_id": "AAAAAAGegioR7iDIuSg=",
+							"_parent": {
+								"$ref": "AAAAAAGegiCsyh9wk4M="
+							},
+							"end1": {
+								"_type": "ERDRelationshipEnd",
+								"_id": "AAAAAAGegioR7iDJsls=",
+								"_parent": {
+									"$ref": "AAAAAAGegioR7iDIuSg="
+								},
+								"reference": {
+									"$ref": "AAAAAAGegiCsyh9wk4M="
+								}
+							},
+							"end2": {
+								"_type": "ERDRelationshipEnd",
+								"_id": "AAAAAAGegioR7iDKj/M=",
+								"_parent": {
+									"$ref": "AAAAAAGegioR7iDIuSg="
+								},
+								"reference": {
+									"$ref": "AAAAAAGeghoXnR6BR80="
+								},
+								"cardinality": "0..*"
+							}
+						}
+					],
+					"columns": [
+						{
+							"_type": "ERDColumn",
+							"_id": "AAAAAAGegiDXfx99XKE=",
+							"_parent": {
+								"$ref": "AAAAAAGegiCsyh9wk4M="
+							},
+							"name": "id",
+							"type": "integer",
+							"length": "11",
+							"primaryKey": true
+						},
+						{
+							"_type": "ERDColumn",
+							"_id": "AAAAAAGegiDuYh+EaXU=",
+							"_parent": {
+								"$ref": "AAAAAAGegiCsyh9wk4M="
+							},
+							"name": "login",
+							"type": "varchar",
+							"length": "50",
+							"foreignKey": true
+						},
+						{
+							"_type": "ERDColumn",
+							"_id": "AAAAAAGegiEZwB+LCGw=",
+							"_parent": {
+								"$ref": "AAAAAAGegiCsyh9wk4M="
+							},
+							"name": "password",
+							"type": "varchar",
+							"length": "255"
+						},
+						{
+							"_type": "ERDColumn",
+							"_id": "AAAAAAGegiFF9R+Sc/A=",
+							"_parent": {
+								"$ref": "AAAAAAGegiCsyh9wk4M="
+							},
+							"name": "role",
+							"type": "enum Master_receiverAuto_mechanicAutodiagnosticN",
+							"length": 0
+						},
+						{
+							"_type": "ERDColumn",
+							"_id": "AAAAAAGegiJ15h+a2NA=",
+							"_parent": {
+								"$ref": "AAAAAAGegiCsyh9wk4M="
+							},
+							"name": "is_blocked",
+							"type": "tinyinteger",
+							"length": "1"
+						},
+						{
+							"_type": "ERDColumn",
+							"_id": "AAAAAAGegiLFYR+hIWk=",
+							"_parent": {
+								"$ref": "AAAAAAGegiCsyh9wk4M="
+							},
+							"name": "fail_attempts",
+							"type": "integer",
+							"length": "11"
+						},
+						{
+							"_type": "ERDColumn",
+							"_id": "AAAAAAGehuDcLuf5A8U=",
+							"_parent": {
+								"$ref": "AAAAAAGegiCsyh9wk4M="
+							},
+							"name": "fio",
+							"type": "varchar",
+							"length": "150"
+						}
+					]
+				}
+			]
+		}
+	]
+}
+
+================================================================================
+FILE: Разное\project_sabanov.sql
+SIZE: 11543 bytes
+================================================================================
+
+-- phpMyAdmin SQL Dump
+-- version 5.2.1
+-- https://www.phpmyadmin.net/
+--
+-- Хост: 127.0.0.1
+-- Время создания: Июн 05 2026 г., 17:00
+-- Версия сервера: 10.4.32-MariaDB
+-- Версия PHP: 8.0.30
+
+SET SQL_MODE = "NO_AUTO_VALUE_ON_ZERO";
+START TRANSACTION;
+SET time_zone = "+00:00";
+
+
+/*!40101 SET @OLD_CHARACTER_SET_CLIENT=@@CHARACTER_SET_CLIENT */;
+/*!40101 SET @OLD_CHARACTER_SET_RESULTS=@@CHARACTER_SET_RESULTS */;
+/*!40101 SET @OLD_COLLATION_CONNECTION=@@COLLATION_CONNECTION */;
+/*!40101 SET NAMES utf8mb4 */;
+
+--
+-- База данных: `project_sabanov`
+--
+
+-- --------------------------------------------------------
+
+--
+-- Структура таблицы `cars`
+--
+
+CREATE TABLE `cars` (
+  `id` int(11) NOT NULL,
+  `client_id` int(11) DEFAULT NULL,
+  `model` varchar(50) DEFAULT NULL,
+  `number_plate` varchar(20) DEFAULT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+--
+-- Дамп данных таблицы `cars`
+--
+
+INSERT INTO `cars` (`id`, `client_id`, `model`, `number_plate`) VALUES
+(1, 1, 'Lada Vesta', 'А123АА777'),
+(2, 1, 'Kia Rio', 'В456ВВ777'),
+(3, 2, 'Hyundai Solaris', 'Е789ЕЕ777'),
+(4, 2, 'Hyundai Solaris', 'К012КК777'),
+(5, 3, 'Toyota Camry', 'М345ММ777');
+
+-- --------------------------------------------------------
+
+--
+-- Структура таблицы `clients`
+--
+
+CREATE TABLE `clients` (
+  `id` int(11) NOT NULL,
+  `full_name` varchar(100) NOT NULL,
+  `phone` varchar(20) DEFAULT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+--
+-- Дамп данных таблицы `clients`
+--
+
+INSERT INTO `clients` (`id`, `full_name`, `phone`) VALUES
+(1, 'Иванов Иван Иванович', '+79001112233'),
+(2, 'ООО \"Такси Парк\"', '+79004445566'),
+(3, 'Петров Петр Петрович', '+79007778899');
+
+-- --------------------------------------------------------
+
+--
+-- Структура таблицы `orders`
+--
+
+CREATE TABLE `orders` (
+  `id` int(11) NOT NULL,
+  `car_id` int(11) DEFAULT NULL,
+  `user_id` int(11) DEFAULT NULL,
+  `shift_id` int(11) DEFAULT NULL,
+  `description` text DEFAULT NULL,
+  `status` enum('new','accepted','paid','process','done') DEFAULT 'new',
+  `created_at` datetime DEFAULT current_timestamp()
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+--
+-- Дамп данных таблицы `orders`
+--
+
+INSERT INTO `orders` (`id`, `car_id`, `user_id`, `shift_id`, `description`, `status`, `created_at`) VALUES
+(1, 1, 1, NULL, 'Замена масла и фильтров, стук в подвеске', 'new', '2026-06-02 11:25:10'),
+(2, 3, 1, NULL, 'Замена тормозных колодок', 'process', '2026-06-02 11:25:10'),
+(3, 5, 1, NULL, 'Стук при повороте руля', 'done', '2026-06-02 11:25:10'),
+(4, 1, 4, 1, 'Поломка двигателя', 'done', '2026-06-02 22:53:49');
+
+-- --------------------------------------------------------
+
+--
+-- Дублирующая структура для представления `order_costs`
+-- (См. Ниже фактическое представление)
+--
+CREATE TABLE `order_costs` (
+`order_id` int(11)
+,`client_name` varchar(100)
+,`car_model` varchar(50)
+,`car_number` varchar(20)
+,`parts_count` bigint(21)
+,`total_cost` decimal(42,2)
+);
+
+-- --------------------------------------------------------
+
+--
+-- Структура таблицы `order_parts`
+--
+
+CREATE TABLE `order_parts` (
+  `id` int(11) NOT NULL,
+  `order_id` int(11) DEFAULT NULL,
+  `part_id` int(11) DEFAULT NULL,
+  `quantity` int(11) DEFAULT 1
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+--
+-- Дамп данных таблицы `order_parts`
+--
+
+INSERT INTO `order_parts` (`id`, `order_id`, `part_id`, `quantity`) VALUES
+(1, 1, 1, 1),
+(2, 1, 2, 1),
+(3, 1, 6, 1),
+(4, 2, 4, 2),
+(5, 3, 5, 1),
+(6, 4, 5, 3),
+(7, 4, 4, 1),
+(8, 4, 3, 1);
+
+-- --------------------------------------------------------
+
+--
+-- Структура таблицы `parts`
+--
+
+CREATE TABLE `parts` (
+  `id` int(11) NOT NULL,
+  `name` varchar(100) NOT NULL,
+  `price` decimal(10,2) NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+--
+-- Дамп данных таблицы `parts`
+--
+
+INSERT INTO `parts` (`id`, `name`, `price`) VALUES
+(1, 'Масло моторное 5W-30 (4л)', 2500.00),
+(2, 'Фильтр масляный', 450.00),
+(3, 'Фильтр воздушный', 300.00),
+(4, 'Тормозные колодки передние', 1200.00),
+(5, 'Диагностика ходовой части', 800.00),
+(6, 'Замена масла (работа)', 500.00);
+
+-- --------------------------------------------------------
+
+--
+-- Структура таблицы `shifts`
+--
+
+CREATE TABLE `shifts` (
+  `id` int(11) NOT NULL,
+  `shift_date` date NOT NULL,
+  `start_time` time NOT NULL,
+  `end_time` time NOT NULL,
+  `status` enum('planned','active','closed') DEFAULT 'planned'
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+--
+-- Дамп данных таблицы `shifts`
+--
+
+INSERT INTO `shifts` (`id`, `shift_date`, `start_time`, `end_time`, `status`) VALUES
+(1, '2026-06-13', '09:00:00', '18:00:00', 'planned');
+
+-- --------------------------------------------------------
+
+--
+-- Структура таблицы `shift_assignments`
+--
+
+CREATE TABLE `shift_assignments` (
+  `id` int(11) NOT NULL,
+  `shift_id` int(11) NOT NULL,
+  `user_id` int(11) NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+--
+-- Дамп данных таблицы `shift_assignments`
+--
+
+INSERT INTO `shift_assignments` (`id`, `shift_id`, `user_id`) VALUES
+(2, 1, 2),
+(1, 1, 4);
+
+-- --------------------------------------------------------
+
+--
+-- Структура таблицы `users`
+--
+
+CREATE TABLE `users` (
+  `id` int(11) NOT NULL,
+  `login` varchar(50) NOT NULL,
+  `password` varchar(255) NOT NULL,
+  `fio` varchar(150) DEFAULT NULL,
+  `role` enum('master_receiver','Auto_mechanic','Autodiagnostic','n') DEFAULT 'n',
+  `is_blocked` tinyint(1) DEFAULT 0,
+  `fail_attempts` int(11) DEFAULT 0
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+--
+-- Дамп данных таблицы `users`
+--
+
+INSERT INTO `users` (`id`, `login`, `password`, `fio`, `role`, `is_blocked`, `fail_attempts`) VALUES
+(1, 'admin', '$2y$10$WOqMg1/B2H1HdT05yKZ90Oi/XIPkHGDQ9Ava2DZBo/vLA8IYWUif.', 'Администров Админ Админович', 'master_receiver', 0, 0),
+(2, 'user', '$2y$10$Y4WuExGP6Of7Jv.iNDk3d.jMvJLvy6NbEO4ZZJNf/s382l8rGAbqy', 'Механиков Механик Механикович', 'Auto_mechanic', 0, 0),
+(4, 'diagnostic1', '$2y$10$T8UOBrYf8gjERnazvDmQVeLY57nYF5/OFV/FIjd4SxSBzYW1le.d6', 'Диагностик Диагностив Дигма', 'Autodiagnostic', 0, 0);
+
+-- --------------------------------------------------------
+
+--
+-- Структура для представления `order_costs`
+--
+DROP TABLE IF EXISTS `order_costs`;
+
+CREATE ALGORITHM=UNDEFINED DEFINER=`root`@`localhost` SQL SECURITY DEFINER VIEW `order_costs`  AS SELECT `o`.`id` AS `order_id`, `c`.`full_name` AS `client_name`, `car`.`model` AS `car_model`, `car`.`number_plate` AS `car_number`, count(`op`.`id`) AS `parts_count`, sum(`op`.`quantity` * `p`.`price`) AS `total_cost` FROM ((((`orders` `o` join `cars` `car` on(`o`.`car_id` = `car`.`id`)) join `clients` `c` on(`car`.`client_id` = `c`.`id`)) join `order_parts` `op` on(`op`.`order_id` = `o`.`id`)) join `parts` `p` on(`op`.`part_id` = `p`.`id`)) GROUP BY `o`.`id`, `c`.`full_name`, `car`.`model`, `car`.`number_plate` ;
+
+--
+-- Индексы сохранённых таблиц
+--
+
+--
+-- Индексы таблицы `cars`
+--
+ALTER TABLE `cars`
+  ADD PRIMARY KEY (`id`),
+  ADD KEY `client_id` (`client_id`);
+
+--
+-- Индексы таблицы `clients`
+--
+ALTER TABLE `clients`
+  ADD PRIMARY KEY (`id`);
+
+--
+-- Индексы таблицы `orders`
+--
+ALTER TABLE `orders`
+  ADD PRIMARY KEY (`id`),
+  ADD KEY `car_id` (`car_id`),
+  ADD KEY `user_id` (`user_id`),
+  ADD KEY `fk_orders_shifts` (`shift_id`);
+
+--
+-- Индексы таблицы `order_parts`
+--
+ALTER TABLE `order_parts`
+  ADD PRIMARY KEY (`id`),
+  ADD KEY `order_id` (`order_id`),
+  ADD KEY `part_id` (`part_id`);
+
+--
+-- Индексы таблицы `parts`
+--
+ALTER TABLE `parts`
+  ADD PRIMARY KEY (`id`);
+
+--
+-- Индексы таблицы `shifts`
+--
+ALTER TABLE `shifts`
+  ADD PRIMARY KEY (`id`);
+
+--
+-- Индексы таблицы `shift_assignments`
+--
+ALTER TABLE `shift_assignments`
+  ADD PRIMARY KEY (`id`),
+  ADD UNIQUE KEY `unique_assignment` (`shift_id`,`user_id`),
+  ADD KEY `user_id` (`user_id`);
+
+--
+-- Индексы таблицы `users`
+--
+ALTER TABLE `users`
+  ADD PRIMARY KEY (`id`),
+  ADD UNIQUE KEY `login` (`login`);
+
+--
+-- AUTO_INCREMENT для сохранённых таблиц
+--
+
+--
+-- AUTO_INCREMENT для таблицы `cars`
+--
+ALTER TABLE `cars`
+  MODIFY `id` int(11) NOT NULL AUTO_INCREMENT, AUTO_INCREMENT=6;
+
+--
+-- AUTO_INCREMENT для таблицы `clients`
+--
+ALTER TABLE `clients`
+  MODIFY `id` int(11) NOT NULL AUTO_INCREMENT, AUTO_INCREMENT=4;
+
+--
+-- AUTO_INCREMENT для таблицы `orders`
+--
+ALTER TABLE `orders`
+  MODIFY `id` int(11) NOT NULL AUTO_INCREMENT, AUTO_INCREMENT=5;
+
+--
+-- AUTO_INCREMENT для таблицы `order_parts`
+--
+ALTER TABLE `order_parts`
+  MODIFY `id` int(11) NOT NULL AUTO_INCREMENT, AUTO_INCREMENT=9;
+
+--
+-- AUTO_INCREMENT для таблицы `parts`
+--
+ALTER TABLE `parts`
+  MODIFY `id` int(11) NOT NULL AUTO_INCREMENT, AUTO_INCREMENT=7;
+
+--
+-- AUTO_INCREMENT для таблицы `shifts`
+--
+ALTER TABLE `shifts`
+  MODIFY `id` int(11) NOT NULL AUTO_INCREMENT, AUTO_INCREMENT=2;
+
+--
+-- AUTO_INCREMENT для таблицы `shift_assignments`
+--
+ALTER TABLE `shift_assignments`
+  MODIFY `id` int(11) NOT NULL AUTO_INCREMENT, AUTO_INCREMENT=3;
+
+--
+-- AUTO_INCREMENT для таблицы `users`
+--
+ALTER TABLE `users`
+  MODIFY `id` int(11) NOT NULL AUTO_INCREMENT, AUTO_INCREMENT=7;
+
+--
+-- Ограничения внешнего ключа сохраненных таблиц
+--
+
+--
+-- Ограничения внешнего ключа таблицы `cars`
+--
+ALTER TABLE `cars`
+  ADD CONSTRAINT `cars_ibfk_1` FOREIGN KEY (`client_id`) REFERENCES `clients` (`id`);
+
+--
+-- Ограничения внешнего ключа таблицы `orders`
+--
+ALTER TABLE `orders`
+  ADD CONSTRAINT `fk_orders_shifts` FOREIGN KEY (`shift_id`) REFERENCES `shifts` (`id`),
+  ADD CONSTRAINT `orders_ibfk_1` FOREIGN KEY (`car_id`) REFERENCES `cars` (`id`),
+  ADD CONSTRAINT `orders_ibfk_2` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`);
+
+--
+-- Ограничения внешнего ключа таблицы `order_parts`
+--
+ALTER TABLE `order_parts`
+  ADD CONSTRAINT `order_parts_ibfk_1` FOREIGN KEY (`order_id`) REFERENCES `orders` (`id`),
+  ADD CONSTRAINT `order_parts_ibfk_2` FOREIGN KEY (`part_id`) REFERENCES `parts` (`id`);
+
+--
+-- Ограничения внешнего ключа таблицы `shift_assignments`
+--
+ALTER TABLE `shift_assignments`
+  ADD CONSTRAINT `shift_assignments_ibfk_1` FOREIGN KEY (`shift_id`) REFERENCES `shifts` (`id`),
+  ADD CONSTRAINT `shift_assignments_ibfk_2` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`);
+COMMIT;
+
+/*!40101 SET CHARACTER_SET_CLIENT=@OLD_CHARACTER_SET_CLIENT */;
+/*!40101 SET CHARACTER_SET_RESULTS=@OLD_CHARACTER_SET_RESULTS */;
+/*!40101 SET COLLATION_CONNECTION=@OLD_COLLATION_CONNECTION */;
+
+
+================================================================================
+FILE: .git\hooks\applypatch-msg.sample
+SIZE: 478 bytes
+================================================================================
+
+#!/bin/sh
+#
+# An example hook script to check the commit log message taken by
+# applypatch from an e-mail message.
+#
+# The hook should exit with non-zero status after issuing an
+# appropriate message if it wants to stop the commit.  The hook is
+# allowed to edit the commit message file.
+#
+# To enable this hook, rename this file to "applypatch-msg".
+
+. git-sh-setup
+commitmsg="$(git rev-parse --git-path hooks/commit-msg)"
+test -x "$commitmsg" && exec "$commitmsg" ${1+"$@"}
+:
+
+
+================================================================================
+FILE: .git\hooks\commit-msg.sample
+SIZE: 896 bytes
+================================================================================
+
+#!/bin/sh
+#
+# An example hook script to check the commit log message.
+# Called by "git commit" with one argument, the name of the file
+# that has the commit message.  The hook should exit with non-zero
+# status after issuing an appropriate message if it wants to stop the
+# commit.  The hook is allowed to edit the commit message file.
+#
+# To enable this hook, rename this file to "commit-msg".
+
+# Uncomment the below to add a Signed-off-by line to the message.
+# Doing this in a hook is a bad idea in general, but the prepare-commit-msg
+# hook is more suited to it.
+#
+# SOB=$(git var GIT_AUTHOR_IDENT | sed -n 's/^\(.*>\).*$/Signed-off-by: \1/p')
+# grep -qs "^$SOB" "$1" || echo "$SOB" >> "$1"
+
+# This example catches duplicate Signed-off-by lines.
+
+test "" = "$(grep '^Signed-off-by: ' "$1" |
+	 sort | uniq -c | sed -e '/^[ 	]*1[ 	]/d')" || {
+	echo >&2 Duplicate Signed-off-by lines.
+	exit 1
+}
+
+
+================================================================================
+FILE: .git\hooks\fsmonitor-watchman.sample
+SIZE: 4726 bytes
+================================================================================
+
+#!/usr/bin/perl
+
+use strict;
+use warnings;
+use IPC::Open2;
+
+# An example hook script to integrate Watchman
+# (https://facebook.github.io/watchman/) with git to speed up detecting
+# new and modified files.
+#
+# The hook is passed a version (currently 2) and last update token
+# formatted as a string and outputs to stdout a new update token and
+# all files that have been modified since the update token. Paths must
+# be relative to the root of the working tree and separated by a single NUL.
+#
+# To enable this hook, rename this file to "query-watchman" and set
+# 'git config core.fsmonitor .git/hooks/query-watchman'
+#
+my ($version, $last_update_token) = @ARGV;
+
+# Uncomment for debugging
+# print STDERR "$0 $version $last_update_token\n";
+
+# Check the hook interface version
+if ($version ne 2) {
+	die "Unsupported query-fsmonitor hook version '$version'.\n" .
+	    "Falling back to scanning...\n";
+}
+
+my $git_work_tree = get_working_dir();
+
+my $retry = 1;
+
+my $json_pkg;
+eval {
+	require JSON::XS;
+	$json_pkg = "JSON::XS";
+	1;
+} or do {
+	require JSON::PP;
+	$json_pkg = "JSON::PP";
+};
+
+launch_watchman();
+
+sub launch_watchman {
+	my $o = watchman_query();
+	if (is_work_tree_watched($o)) {
+		output_result($o->{clock}, @{$o->{files}});
+	}
+}
+
+sub output_result {
+	my ($clockid, @files) = @_;
+
+	# Uncomment for debugging watchman output
+	# open (my $fh, ">", ".git/watchman-output.out");
+	# binmode $fh, ":utf8";
+	# print $fh "$clockid\n@files\n";
+	# close $fh;
+
+	binmode STDOUT, ":utf8";
+	print $clockid;
+	print "\0";
+	local $, = "\0";
+	print @files;
+}
+
+sub watchman_clock {
+	my $response = qx/watchman clock "$git_work_tree"/;
+	die "Failed to get clock id on '$git_work_tree'.\n" .
+		"Falling back to scanning...\n" if $? != 0;
+
+	return $json_pkg->new->utf8->decode($response);
+}
+
+sub watchman_query {
+	my $pid = open2(\*CHLD_OUT, \*CHLD_IN, 'watchman -j --no-pretty')
+	or die "open2() failed: $!\n" .
+	"Falling back to scanning...\n";
+
+	# In the query expression below we're asking for names of files that
+	# changed since $last_update_token but not from the .git folder.
+	#
+	# To accomplish this, we're using the "since" generator to use the
+	# recency index to select candidate nodes and "fields" to limit the
+	# output to file names only. Then we're using the "expression" term to
+	# further constrain the results.
+	my $last_update_line = "";
+	if (substr($last_update_token, 0, 1) eq "c") {
+		$last_update_token = "\"$last_update_token\"";
+		$last_update_line = qq[\n"since": $last_update_token,];
+	}
+	my $query = <<"	END";
+		["query", "$git_work_tree", {$last_update_line
+			"fields": ["name"],
+			"expression": ["not", ["dirname", ".git"]]
+		}]
+	END
+
+	# Uncomment for debugging the watchman query
+	# open (my $fh, ">", ".git/watchman-query.json");
+	# print $fh $query;
+	# close $fh;
+
+	print CHLD_IN $query;
+	close CHLD_IN;
+	my $response = do {local $/; <CHLD_OUT>};
+
+	# Uncomment for debugging the watch response
+	# open ($fh, ">", ".git/watchman-response.json");
+	# print $fh $response;
+	# close $fh;
+
+	die "Watchman: command returned no output.\n" .
+	"Falling back to scanning...\n" if $response eq "";
+	die "Watchman: command returned invalid output: $response\n" .
+	"Falling back to scanning...\n" unless $response =~ /^\{/;
+
+	return $json_pkg->new->utf8->decode($response);
+}
+
+sub is_work_tree_watched {
+	my ($output) = @_;
+	my $error = $output->{error};
+	if ($retry > 0 and $error and $error =~ m/unable to resolve root .* directory (.*) is not watched/) {
+		$retry--;
+		my $response = qx/watchman watch "$git_work_tree"/;
+		die "Failed to make watchman watch '$git_work_tree'.\n" .
+		    "Falling back to scanning...\n" if $? != 0;
+		$output = $json_pkg->new->utf8->decode($response);
+		$error = $output->{error};
+		die "Watchman: $error.\n" .
+		"Falling back to scanning...\n" if $error;
+
+		# Uncomment for debugging watchman output
+		# open (my $fh, ">", ".git/watchman-output.out");
+		# close $fh;
+
+		# Watchman will always return all files on the first query so
+		# return the fast "everything is dirty" flag to git and do the
+		# Watchman query just to get it over with now so we won't pay
+		# the cost in git to look up each individual file.
+		my $o = watchman_clock();
+		$error = $output->{error};
+
+		die "Watchman: $error.\n" .
+		"Falling back to scanning...\n" if $error;
+
+		output_result($o->{clock}, ("/"));
+		$last_update_token = $o->{clock};
+
+		eval { launch_watchman() };
+		return 0;
+	}
+
+	die "Watchman: $error.\n" .
+	"Falling back to scanning...\n" if $error;
+
+	return 1;
+}
+
+sub get_working_dir {
+	my $working_dir;
+	if ($^O =~ 'msys' || $^O =~ 'cygwin') {
+		$working_dir = Win32::GetCwd();
+		$working_dir =~ tr/\\/\//;
+	} else {
+		require Cwd;
+		$working_dir = Cwd::cwd();
+	}
+
+	return $working_dir;
+}
+
+
+================================================================================
+FILE: .git\hooks\post-update.sample
+SIZE: 189 bytes
+================================================================================
+
+#!/bin/sh
+#
+# An example hook script to prepare a packed repository for use over
+# dumb transports.
+#
+# To enable this hook, rename this file to "post-update".
+
+exec git update-server-info
+
+
+================================================================================
+FILE: .git\hooks\pre-applypatch.sample
+SIZE: 424 bytes
+================================================================================
+
+#!/bin/sh
+#
+# An example hook script to verify what is about to be committed
+# by applypatch from an e-mail message.
+#
+# The hook should exit with non-zero status after issuing an
+# appropriate message if it wants to stop the commit.
+#
+# To enable this hook, rename this file to "pre-applypatch".
+
+. git-sh-setup
+precommit="$(git rev-parse --git-path hooks/pre-commit)"
+test -x "$precommit" && exec "$precommit" ${1+"$@"}
+:
+
+
+================================================================================
+FILE: .git\hooks\pre-commit.sample
+SIZE: 1649 bytes
+================================================================================
+
+#!/bin/sh
+#
+# An example hook script to verify what is about to be committed.
+# Called by "git commit" with no arguments.  The hook should
+# exit with non-zero status after issuing an appropriate message if
+# it wants to stop the commit.
+#
+# To enable this hook, rename this file to "pre-commit".
+
+if git rev-parse --verify HEAD >/dev/null 2>&1
+then
+	against=HEAD
+else
+	# Initial commit: diff against an empty tree object
+	against=$(git hash-object -t tree /dev/null)
+fi
+
+# If you want to allow non-ASCII filenames set this variable to true.
+allownonascii=$(git config --type=bool hooks.allownonascii)
+
+# Redirect output to stderr.
+exec 1>&2
+
+# Cross platform projects tend to avoid non-ASCII filenames; prevent
+# them from being added to the repository. We exploit the fact that the
+# printable range starts at the space character and ends with tilde.
+if [ "$allownonascii" != "true" ] &&
+	# Note that the use of brackets around a tr range is ok here, (it's
+	# even required, for portability to Solaris 10's /usr/bin/tr), since
+	# the square bracket bytes happen to fall in the designated range.
+	test $(git diff-index --cached --name-only --diff-filter=A -z $against |
+	  LC_ALL=C tr -d '[ -~]\0' | wc -c) != 0
+then
+	cat <<\EOF
+Error: Attempt to add a non-ASCII file name.
+
+This can cause problems if you want to work with people on other platforms.
+
+To be portable it is advisable to rename the file.
+
+If you know what you are doing you can disable this check using:
+
+  git config hooks.allownonascii true
+EOF
+	exit 1
+fi
+
+# If there are whitespace errors, print the offending file names and fail.
+exec git diff-index --check --cached $against --
+
+
+================================================================================
+FILE: .git\hooks\pre-merge-commit.sample
+SIZE: 416 bytes
+================================================================================
+
+#!/bin/sh
+#
+# An example hook script to verify what is about to be committed.
+# Called by "git merge" with no arguments.  The hook should
+# exit with non-zero status after issuing an appropriate message to
+# stderr if it wants to stop the merge commit.
+#
+# To enable this hook, rename this file to "pre-merge-commit".
+
+. git-sh-setup
+test -x "$GIT_DIR/hooks/pre-commit" &&
+        exec "$GIT_DIR/hooks/pre-commit"
+:
+
+
+================================================================================
+FILE: .git\hooks\pre-push.sample
+SIZE: 1374 bytes
+================================================================================
+
+#!/bin/sh
+
+# An example hook script to verify what is about to be pushed.  Called by "git
+# push" after it has checked the remote status, but before anything has been
+# pushed.  If this script exits with a non-zero status nothing will be pushed.
+#
+# This hook is called with the following parameters:
+#
+# $1 -- Name of the remote to which the push is being done
+# $2 -- URL to which the push is being done
+#
+# If pushing without using a named remote those arguments will be equal.
+#
+# Information about the commits which are being pushed is supplied as lines to
+# the standard input in the form:
+#
+#   <local ref> <local oid> <remote ref> <remote oid>
+#
+# This sample shows how to prevent push of commits where the log message starts
+# with "WIP" (work in progress).
+
+remote="$1"
+url="$2"
+
+zero=$(git hash-object --stdin </dev/null | tr '[0-9a-f]' '0')
+
+while read local_ref local_oid remote_ref remote_oid
+do
+	if test "$local_oid" = "$zero"
+	then
+		# Handle delete
+		:
+	else
+		if test "$remote_oid" = "$zero"
+		then
+			# New branch, examine all commits
+			range="$local_oid"
+		else
+			# Update to existing branch, examine new commits
+			range="$remote_oid..$local_oid"
+		fi
+
+		# Check for WIP commit
+		commit=$(git rev-list -n 1 --grep '^WIP' "$range")
+		if test -n "$commit"
+		then
+			echo >&2 "Found WIP commit in $local_ref, not pushing"
+			exit 1
+		fi
+	fi
+done
+
+exit 0
+
+
+================================================================================
+FILE: .git\hooks\pre-rebase.sample
+SIZE: 4898 bytes
+================================================================================
+
+#!/bin/sh
+#
+# Copyright (c) 2006, 2008 Junio C Hamano
+#
+# The "pre-rebase" hook is run just before "git rebase" starts doing
+# its job, and can prevent the command from running by exiting with
+# non-zero status.
+#
+# The hook is called with the following parameters:
+#
+# $1 -- the upstream the series was forked from.
+# $2 -- the branch being rebased (or empty when rebasing the current branch).
+#
+# This sample shows how to prevent topic branches that are already
+# merged to 'next' branch from getting rebased, because allowing it
+# would result in rebasing already published history.
+
+publish=next
+basebranch="$1"
+if test "$#" = 2
+then
+	topic="refs/heads/$2"
+else
+	topic=`git symbolic-ref HEAD` ||
+	exit 0 ;# we do not interrupt rebasing detached HEAD
+fi
+
+case "$topic" in
+refs/heads/??/*)
+	;;
+*)
+	exit 0 ;# we do not interrupt others.
+	;;
+esac
+
+# Now we are dealing with a topic branch being rebased
+# on top of master.  Is it OK to rebase it?
+
+# Does the topic really exist?
+git show-ref -q "$topic" || {
+	echo >&2 "No such branch $topic"
+	exit 1
+}
+
+# Is topic fully merged to master?
+not_in_master=`git rev-list --pretty=oneline ^master "$topic"`
+if test -z "$not_in_master"
+then
+	echo >&2 "$topic is fully merged to master; better remove it."
+	exit 1 ;# we could allow it, but there is no point.
+fi
+
+# Is topic ever merged to next?  If so you should not be rebasing it.
+only_next_1=`git rev-list ^master "^$topic" ${publish} | sort`
+only_next_2=`git rev-list ^master           ${publish} | sort`
+if test "$only_next_1" = "$only_next_2"
+then
+	not_in_topic=`git rev-list "^$topic" master`
+	if test -z "$not_in_topic"
+	then
+		echo >&2 "$topic is already up to date with master"
+		exit 1 ;# we could allow it, but there is no point.
+	else
+		exit 0
+	fi
+else
+	not_in_next=`git rev-list --pretty=oneline ^${publish} "$topic"`
+	/usr/bin/perl -e '
+		my $topic = $ARGV[0];
+		my $msg = "* $topic has commits already merged to public branch:\n";
+		my (%not_in_next) = map {
+			/^([0-9a-f]+) /;
+			($1 => 1);
+		} split(/\n/, $ARGV[1]);
+		for my $elem (map {
+				/^([0-9a-f]+) (.*)$/;
+				[$1 => $2];
+			} split(/\n/, $ARGV[2])) {
+			if (!exists $not_in_next{$elem->[0]}) {
+				if ($msg) {
+					print STDERR $msg;
+					undef $msg;
+				}
+				print STDERR " $elem->[1]\n";
+			}
+		}
+	' "$topic" "$not_in_next" "$not_in_master"
+	exit 1
+fi
+
+<<\DOC_END
+
+This sample hook safeguards topic branches that have been
+published from being rewound.
+
+The workflow assumed here is:
+
+ * Once a topic branch forks from "master", "master" is never
+   merged into it again (either directly or indirectly).
+
+ * Once a topic branch is fully cooked and merged into "master",
+   it is deleted.  If you need to build on top of it to correct
+   earlier mistakes, a new topic branch is created by forking at
+   the tip of the "master".  This is not strictly necessary, but
+   it makes it easier to keep your history simple.
+
+ * Whenever you need to test or publish your changes to topic
+   branches, merge them into "next" branch.
+
+The script, being an example, hardcodes the publish branch name
+to be "next", but it is trivial to make it configurable via
+$GIT_DIR/config mechanism.
+
+With this workflow, you would want to know:
+
+(1) ... if a topic branch has ever been merged to "next".  Young
+    topic branches can have stupid mistakes you would rather
+    clean up before publishing, and things that have not been
+    merged into other branches can be easily rebased without
+    affecting other people.  But once it is published, you would
+    not want to rewind it.
+
+(2) ... if a topic branch has been fully merged to "master".
+    Then you can delete it.  More importantly, you should not
+    build on top of it -- other people may already want to
+    change things related to the topic as patches against your
+    "master", so if you need further changes, it is better to
+    fork the topic (perhaps with the same name) afresh from the
+    tip of "master".
+
+Let's look at this example:
+
+		   o---o---o---o---o---o---o---o---o---o "next"
+		  /       /           /           /
+		 /   a---a---b A     /           /
+		/   /               /           /
+	       /   /   c---c---c---c B         /
+	      /   /   /             \         /
+	     /   /   /   b---b C     \       /
+	    /   /   /   /             \     /
+    ---o---o---o---o---o---o---o---o---o---o---o "master"
+
+
+A, B and C are topic branches.
+
+ * A has one fix since it was merged up to "next".
+
+ * B has finished.  It has been fully merged up to "master" and "next",
+   and is ready to be deleted.
+
+ * C has not merged to "next" at all.
+
+We would want to allow C to be rebased, refuse A, and encourage
+B to be deleted.
+
+To compute (1):
+
+	git rev-list ^master ^topic next
+	git rev-list ^master        next
+
+	if these match, topic has not merged in next at all.
+
+To compute (2):
+
+	git rev-list master..topic
+
+	if this is empty, it is fully merged to "master".
+
+DOC_END
+
+
+================================================================================
+FILE: .git\hooks\pre-receive.sample
+SIZE: 544 bytes
+================================================================================
+
+#!/bin/sh
+#
+# An example hook script to make use of push options.
+# The example simply echoes all push options that start with 'echoback='
+# and rejects all pushes when the "reject" push option is used.
+#
+# To enable this hook, rename this file to "pre-receive".
+
+if test -n "$GIT_PUSH_OPTION_COUNT"
+then
+	i=0
+	while test "$i" -lt "$GIT_PUSH_OPTION_COUNT"
+	do
+		eval "value=\$GIT_PUSH_OPTION_$i"
+		case "$value" in
+		echoback=*)
+			echo "echo from the pre-receive-hook: ${value#*=}" >&2
+			;;
+		reject)
+			exit 1
+		esac
+		i=$((i + 1))
+	done
+fi
+
+
+================================================================================
+FILE: .git\hooks\prepare-commit-msg.sample
+SIZE: 1492 bytes
+================================================================================
+
+#!/bin/sh
+#
+# An example hook script to prepare the commit log message.
+# Called by "git commit" with the name of the file that has the
+# commit message, followed by the description of the commit
+# message's source.  The hook's purpose is to edit the commit
+# message file.  If the hook fails with a non-zero status,
+# the commit is aborted.
+#
+# To enable this hook, rename this file to "prepare-commit-msg".
+
+# This hook includes three examples. The first one removes the
+# "# Please enter the commit message..." help message.
+#
+# The second includes the output of "git diff --name-status -r"
+# into the message, just before the "git status" output.  It is
+# commented because it doesn't cope with --amend or with squashed
+# commits.
+#
+# The third example adds a Signed-off-by line to the message, that can
+# still be edited.  This is rarely a good idea.
+
+COMMIT_MSG_FILE=$1
+COMMIT_SOURCE=$2
+SHA1=$3
+
+/usr/bin/perl -i.bak -ne 'print unless(m/^. Please enter the commit message/..m/^#$/)' "$COMMIT_MSG_FILE"
+
+# case "$COMMIT_SOURCE,$SHA1" in
+#  ,|template,)
+#    /usr/bin/perl -i.bak -pe '
+#       print "\n" . `git diff --cached --name-status -r`
+# 	 if /^#/ && $first++ == 0' "$COMMIT_MSG_FILE" ;;
+#  *) ;;
+# esac
+
+# SOB=$(git var GIT_COMMITTER_IDENT | sed -n 's/^\(.*>\).*$/Signed-off-by: \1/p')
+# git interpret-trailers --in-place --trailer "$SOB" "$COMMIT_MSG_FILE"
+# if test -z "$COMMIT_SOURCE"
+# then
+#   /usr/bin/perl -i.bak -pe 'print "\n" if !$first_line++' "$COMMIT_MSG_FILE"
+# fi
+
+
+================================================================================
+FILE: .git\hooks\push-to-checkout.sample
+SIZE: 2783 bytes
+================================================================================
+
+#!/bin/sh
+
+# An example hook script to update a checked-out tree on a git push.
+#
+# This hook is invoked by git-receive-pack(1) when it reacts to git
+# push and updates reference(s) in its repository, and when the push
+# tries to update the branch that is currently checked out and the
+# receive.denyCurrentBranch configuration variable is set to
+# updateInstead.
+#
+# By default, such a push is refused if the working tree and the index
+# of the remote repository has any difference from the currently
+# checked out commit; when both the working tree and the index match
+# the current commit, they are updated to match the newly pushed tip
+# of the branch. This hook is to be used to override the default
+# behaviour; however the code below reimplements the default behaviour
+# as a starting point for convenient modification.
+#
+# The hook receives the commit with which the tip of the current
+# branch is going to be updated:
+commit=$1
+
+# It can exit with a non-zero status to refuse the push (when it does
+# so, it must not modify the index or the working tree).
+die () {
+	echo >&2 "$*"
+	exit 1
+}
+
+# Or it can make any necessary changes to the working tree and to the
+# index to bring them to the desired state when the tip of the current
+# branch is updated to the new commit, and exit with a zero status.
+#
+# For example, the hook can simply run git read-tree -u -m HEAD "$1"
+# in order to emulate git fetch that is run in the reverse direction
+# with git push, as the two-tree form of git read-tree -u -m is
+# essentially the same as git switch or git checkout that switches
+# branches while keeping the local changes in the working tree that do
+# not interfere with the difference between the branches.
+
+# The below is a more-or-less exact translation to shell of the C code
+# for the default behaviour for git's push-to-checkout hook defined in
+# the push_to_deploy() function in builtin/receive-pack.c.
+#
+# Note that the hook will be executed from the repository directory,
+# not from the working tree, so if you want to perform operations on
+# the working tree, you will have to adapt your code accordingly, e.g.
+# by adding "cd .." or using relative paths.
+
+if ! git update-index -q --ignore-submodules --refresh
+then
+	die "Up-to-date check failed"
+fi
+
+if ! git diff-files --quiet --ignore-submodules --
+then
+	die "Working directory has unstaged changes"
+fi
+
+# This is a rough translation of:
+#
+#   head_has_history() ? "HEAD" : EMPTY_TREE_SHA1_HEX
+if git cat-file -e HEAD 2>/dev/null
+then
+	head=HEAD
+else
+	head=$(git hash-object -t tree --stdin </dev/null)
+fi
+
+if ! git diff-index --quiet --cached --ignore-submodules $head --
+then
+	die "Working directory has staged changes"
+fi
+
+if ! git read-tree -u -m "$commit"
+then
+	die "Could not update working tree to new HEAD"
+fi
+
+
+================================================================================
+FILE: .git\hooks\sendemail-validate.sample
+SIZE: 2308 bytes
+================================================================================
+
+#!/bin/sh
+
+# An example hook script to validate a patch (and/or patch series) before
+# sending it via email.
+#
+# The hook should exit with non-zero status after issuing an appropriate
+# message if it wants to prevent the email(s) from being sent.
+#
+# To enable this hook, rename this file to "sendemail-validate".
+#
+# By default, it will only check that the patch(es) can be applied on top of
+# the default upstream branch without conflicts in a secondary worktree. After
+# validation (successful or not) of the last patch of a series, the worktree
+# will be deleted.
+#
+# The following config variables can be set to change the default remote and
+# remote ref that are used to apply the patches against:
+#
+#   sendemail.validateRemote (default: origin)
+#   sendemail.validateRemoteRef (default: HEAD)
+#
+# Replace the TODO placeholders with appropriate checks according to your
+# needs.
+
+validate_cover_letter () {
+	file="$1"
+	# TODO: Replace with appropriate checks (e.g. spell checking).
+	true
+}
+
+validate_patch () {
+	file="$1"
+	# Ensure that the patch applies without conflicts.
+	git am -3 "$file" || return
+	# TODO: Replace with appropriate checks for this patch
+	# (e.g. checkpatch.pl).
+	true
+}
+
+validate_series () {
+	# TODO: Replace with appropriate checks for the whole series
+	# (e.g. quick build, coding style checks, etc.).
+	true
+}
+
+# main -------------------------------------------------------------------------
+
+if test "$GIT_SENDEMAIL_FILE_COUNTER" = 1
+then
+	remote=$(git config --default origin --get sendemail.validateRemote) &&
+	ref=$(git config --default HEAD --get sendemail.validateRemoteRef) &&
+	worktree=$(mktemp --tmpdir -d sendemail-validate.XXXXXXX) &&
+	git worktree add -fd --checkout "$worktree" "refs/remotes/$remote/$ref" &&
+	git config --replace-all sendemail.validateWorktree "$worktree"
+else
+	worktree=$(git config --get sendemail.validateWorktree)
+fi || {
+	echo "sendemail-validate: error: failed to prepare worktree" >&2
+	exit 1
+}
+
+unset GIT_DIR GIT_WORK_TREE
+cd "$worktree" &&
+
+if grep -q "^diff --git " "$1"
+then
+	validate_patch "$1"
+else
+	validate_cover_letter "$1"
+fi &&
+
+if test "$GIT_SENDEMAIL_FILE_COUNTER" = "$GIT_SENDEMAIL_FILE_TOTAL"
+then
+	git config --unset-all sendemail.validateWorktree &&
+	trap 'git worktree remove -ff "$worktree"' EXIT &&
+	validate_series
+fi
+
+
+================================================================================
+FILE: .git\hooks\update.sample
+SIZE: 3650 bytes
+================================================================================
+
+#!/bin/sh
+#
+# An example hook script to block unannotated tags from entering.
+# Called by "git receive-pack" with arguments: refname sha1-old sha1-new
+#
+# To enable this hook, rename this file to "update".
+#
+# Config
+# ------
+# hooks.allowunannotated
+#   This boolean sets whether unannotated tags will be allowed into the
+#   repository.  By default they won't be.
+# hooks.allowdeletetag
+#   This boolean sets whether deleting tags will be allowed in the
+#   repository.  By default they won't be.
+# hooks.allowmodifytag
+#   This boolean sets whether a tag may be modified after creation. By default
+#   it won't be.
+# hooks.allowdeletebranch
+#   This boolean sets whether deleting branches will be allowed in the
+#   repository.  By default they won't be.
+# hooks.denycreatebranch
+#   This boolean sets whether remotely creating branches will be denied
+#   in the repository.  By default this is allowed.
+#
+
+# --- Command line
+refname="$1"
+oldrev="$2"
+newrev="$3"
+
+# --- Safety check
+if [ -z "$GIT_DIR" ]; then
+	echo "Don't run this script from the command line." >&2
+	echo " (if you want, you could supply GIT_DIR then run" >&2
+	echo "  $0 <ref> <oldrev> <newrev>)" >&2
+	exit 1
+fi
+
+if [ -z "$refname" -o -z "$oldrev" -o -z "$newrev" ]; then
+	echo "usage: $0 <ref> <oldrev> <newrev>" >&2
+	exit 1
+fi
+
+# --- Config
+allowunannotated=$(git config --type=bool hooks.allowunannotated)
+allowdeletebranch=$(git config --type=bool hooks.allowdeletebranch)
+denycreatebranch=$(git config --type=bool hooks.denycreatebranch)
+allowdeletetag=$(git config --type=bool hooks.allowdeletetag)
+allowmodifytag=$(git config --type=bool hooks.allowmodifytag)
+
+# check for no description
+projectdesc=$(sed -e '1q' "$GIT_DIR/description")
+case "$projectdesc" in
+"Unnamed repository"* | "")
+	echo "*** Project description file hasn't been set" >&2
+	exit 1
+	;;
+esac
+
+# --- Check types
+# if $newrev is 0000...0000, it's a commit to delete a ref.
+zero=$(git hash-object --stdin </dev/null | tr '[0-9a-f]' '0')
+if [ "$newrev" = "$zero" ]; then
+	newrev_type=delete
+else
+	newrev_type=$(git cat-file -t $newrev)
+fi
+
+case "$refname","$newrev_type" in
+	refs/tags/*,commit)
+		# un-annotated tag
+		short_refname=${refname##refs/tags/}
+		if [ "$allowunannotated" != "true" ]; then
+			echo "*** The un-annotated tag, $short_refname, is not allowed in this repository" >&2
+			echo "*** Use 'git tag [ -a | -s ]' for tags you want to propagate." >&2
+			exit 1
+		fi
+		;;
+	refs/tags/*,delete)
+		# delete tag
+		if [ "$allowdeletetag" != "true" ]; then
+			echo "*** Deleting a tag is not allowed in this repository" >&2
+			exit 1
+		fi
+		;;
+	refs/tags/*,tag)
+		# annotated tag
+		if [ "$allowmodifytag" != "true" ] && git rev-parse $refname > /dev/null 2>&1
+		then
+			echo "*** Tag '$refname' already exists." >&2
+			echo "*** Modifying a tag is not allowed in this repository." >&2
+			exit 1
+		fi
+		;;
+	refs/heads/*,commit)
+		# branch
+		if [ "$oldrev" = "$zero" -a "$denycreatebranch" = "true" ]; then
+			echo "*** Creating a branch is not allowed in this repository" >&2
+			exit 1
+		fi
+		;;
+	refs/heads/*,delete)
+		# delete branch
+		if [ "$allowdeletebranch" != "true" ]; then
+			echo "*** Deleting a branch is not allowed in this repository" >&2
+			exit 1
+		fi
+		;;
+	refs/remotes/*,commit)
+		# tracking branch
+		;;
+	refs/remotes/*,delete)
+		# delete tracking branch
+		if [ "$allowdeletebranch" != "true" ]; then
+			echo "*** Deleting a tracking branch is not allowed in this repository" >&2
+			exit 1
+		fi
+		;;
+	*)
+		# Anything else (is there anything else?)
+		echo "*** Update hook: unknown type of update to ref $refname of type $newrev_type" >&2
+		exit 1
+		;;
+esac
+
+# --- Finished
+exit 0
+
+
+================================================================================
+FILE: .git\info\exclude
+SIZE: 240 bytes
+================================================================================
+
+# git ls-files --others --exclude-from=.git/info/exclude
+# Lines that start with '#' are comments.
+# For a project mostly in C, the following would be a good set of
+# exclude patterns (uncomment them if you want to use them):
+# *.[oa]
+# *~
+
+
+================================================================================
+FILE: .git\logs\HEAD
+SIZE: 536 bytes
+================================================================================
+
+0000000000000000000000000000000000000000 1d54445559cd9c6af56278c7f5b051bcc3d0ef5f Planter65 <saabanov525@gmail.com> 1780656659 +0700	commit (initial): first commit
+1d54445559cd9c6af56278c7f5b051bcc3d0ef5f 0000000000000000000000000000000000000000 Planter65 <saabanov525@gmail.com> 1780656671 +0700	Branch: renamed refs/heads/master to refs/heads/main
+0000000000000000000000000000000000000000 1d54445559cd9c6af56278c7f5b051bcc3d0ef5f Planter65 <saabanov525@gmail.com> 1780656671 +0700	Branch: renamed refs/heads/master to refs/heads/main
+
+
+================================================================================
+FILE: .git\refs\heads\main
+SIZE: 41 bytes
+================================================================================
+
+1d54445559cd9c6af56278c7f5b051bcc3d0ef5f
+
+
+================================================================================
+FILE: .git\refs\remotes\origin\main
+SIZE: 41 bytes
+================================================================================
+
+1d54445559cd9c6af56278c7f5b051bcc3d0ef5f
+
+
+================================================================================
+FILE: .git\logs\refs\heads\main
+SIZE: 350 bytes
+================================================================================
+
+0000000000000000000000000000000000000000 1d54445559cd9c6af56278c7f5b051bcc3d0ef5f Planter65 <saabanov525@gmail.com> 1780656659 +0700	commit (initial): first commit
+1d54445559cd9c6af56278c7f5b051bcc3d0ef5f 1d54445559cd9c6af56278c7f5b051bcc3d0ef5f Planter65 <saabanov525@gmail.com> 1780656671 +0700	Branch: renamed refs/heads/master to refs/heads/main
+
+
+================================================================================
+FILE: .git\logs\refs\remotes\origin\main
+SIZE: 148 bytes
+================================================================================
+
+0000000000000000000000000000000000000000 1d54445559cd9c6af56278c7f5b051bcc3d0ef5f Planter65 <saabanov525@gmail.com> 1780656686 +0700	update by push
+
+
+================================================================================
+END OF PROJECT DUMP
+Total files: 36
+Total size: 192153 bytes
+================================================================================

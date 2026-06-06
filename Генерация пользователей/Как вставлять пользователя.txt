@@ -1,0 +1,4 @@
+INSERT INTO users (login, password, role, is_blocked, fail_attempts) 
+VALUES 
+('admin', '$2y$10$WOqMg1/B2H1HdT05yKZ90Oi/XIPkHGDQ9Ava2DZBo/vLA8IYWUif.', 'master_receiver', 0, 0),
+('user', '$2y$10$Y4WuExGP6Of7Jv.iNDk3d.jMvJLvy6NbEO4ZZJNf/s382l8rGAbqy', 'Auto_mechanic', 0, 0);

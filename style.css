@@ -1,0 +1,942 @@
+body {
+    /* Принудительное сглаживание шрифтов как в macOS/Linux */
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+    
+    /* Используем системные шрифты для лучшей интеграции с ОС */
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+}
+
+/* Делаем заголовки чуть более строгими и современными */
+h1, h2, h3, h4, h5, h6 {
+    font-weight: 600; /* Вместо стандартного bold (700) */
+    letter-spacing: -0.02em; /* Чуть плотнее для современного вида */
+}
+
+/* Убираем стандартные синие обводки при фокусе, заменяя на аккуратные */
+input:focus, select:focus, textarea:focus, button:focus {
+    outline: none;
+    box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.3); /* Мягкое голубое свечение */
+    border-color: #3b82f6;
+}
+
+/* Стили для успешных сообщений (если вдруг не подхватились) */
+.alert.success, .mech-alert.success, .diag-alert.success {
+    background-color: #d1fae5;
+    color: #065f46;
+    border: 1px solid #a7f3d0;
+    padding: 12px 16px;
+    border-radius: 8px;
+    margin-bottom: 20px;
+    font-size: 14px;
+    font-weight: 500;
+
+    
+/* Базовые сбросы и стили тела */
+* {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+}
+
+body {
+    font-family: Arial, sans-serif;
+    background-color: #f4f4f9;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    min-height: 100vh;
+    padding: 20px;
+}
+
+/* Контейнер авторизации */
+.login-container {
+    background: #fff;
+    padding: 30px;
+    border-radius: 8px;
+    box-shadow: 0 4px 10px rgba(0,0,0,0.1);
+    width: 100%;
+    max-width: 500px;
+}
+
+h2 {
+    text-align: center;
+    margin-bottom: 20px;
+    color: #333;
+}
+
+/* Сообщения (ошибки, успех, блокировка) */
+.message {
+    padding: 12px;
+    margin-bottom: 20px;
+    border-radius: 4px;
+    text-align: center;
+    font-weight: bold;
+    font-size: 14px;
+}
+
+.message.error {
+    background-color: #f8d7da;
+    color: #721c24;
+    border: 1px solid #f5c6cb;
+}
+
+.message.success {
+    background-color: #d4edda;
+    color: #155724;
+    border: 1px solid #c3e6cb;
+}
+
+.message.blocked {
+    background-color: #fff3cd;
+    color: #856404;
+    border: 1px solid #ffeeba;
+}
+
+/* Поля ввода */
+.form-group {
+    margin-bottom: 15px;
+}
+
+.form-group label {
+    display: block;
+    margin-bottom: 5px;
+    color: #555;
+    font-weight: bold;
+}
+
+.form-group input {
+    width: 100%;
+    padding: 10px;
+    border: 1px solid #ccc;
+    border-radius: 4px;
+    font-size: 14px;
+}
+
+.form-group input:focus {
+    outline: none;
+    border-color: #007bff;
+    box-shadow: 0 0 0 2px rgba(0,123,255,0.25);
+}
+
+/* Контейнер капчи */
+.captcha-container {
+    margin-bottom: 20px;
+    padding: 15px;
+    background: #f9f9f9;
+    border: 1px dashed #ccc;
+    border-radius: 4px;
+}
+
+.captcha-container h3 {
+    font-size: 14px;
+    margin-bottom: 15px;
+    color: #333;
+    text-align: center;
+}
+
+/* Целевые слоты (2x2 сетка) */
+#captcha-target {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin-bottom: 15px;
+    align-items: center;
+}
+
+.captcha-row {
+    display: flex;
+    gap: 4px;
+}
+
+.captcha-slot {
+    width: 90px;
+    height: 90px;
+    border: 2px dashed #999;
+    border-radius: 4px;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    background: #fff;
+    transition: background-color 0.2s;
+}
+
+.captcha-slot.hovered {
+    background-color: #e2e6ea;
+    border-color: #666;
+    border-style: solid;
+}
+
+/* Исходные картинки (снизу) */
+#captcha-source {
+    display: flex;
+    gap: 10px;
+    justify-content: center;
+    min-height: 90px;
+    padding: 10px;
+    background: #e9ecef;
+    border-radius: 4px;
+    flex-wrap: wrap;
+}
+
+/* Сами картинки-фрагменты */
+.captcha-piece {
+    width: 90px;
+    height: 90px;
+    cursor: grab;
+    border: 1px solid #ccc;
+    border-radius: 4px;
+    object-fit: cover;
+    background: #fff;
+}
+
+.captcha-piece:active {
+    cursor: grabbing;
+}
+
+.captcha-piece.hide {
+    opacity: 0.5;
+}
+
+/* Кнопка входа */
+.btn-login {
+    width: 100%;
+    padding: 12px;
+    background-color: #007bff;
+    color: #fff;
+    border: none;
+    border-radius: 4px;
+    cursor: pointer;
+    font-size: 16px;
+    font-weight: bold;
+    transition: background-color 0.2s;
+}
+
+.btn-login:hover {
+    background-color: #0056b3;
+}
+/* =======================================================
+   СТИЛИ ДЛЯ ПАНЕЛИ МАСТЕРА-ПРИЁМЩИКА (dashboard.php)
+   ======================================================= */
+
+/* Общая раскладка */
+body.dashboard-body {
+    background: #f4f6f9;
+    min-height: 100vh;
+}
+
+.topbar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 14px 30px;
+    background: #1f2937;
+    color: #fff;
+    box-shadow: 0 2px 6px rgba(0,0,0,.15);
+}
+.topbar-logo {
+    font-weight: 600;
+    font-size: 16px;
+    letter-spacing: .3px;
+}
+.topbar-user {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    font-size: 14px;
+}
+.btn-logout {
+    color: #fff;
+    background: #dc3545;
+    padding: 6px 14px;
+    border-radius: 4px;
+    text-decoration: none;
+    font-size: 13px;
+    transition: background .2s;
+}
+.btn-logout:hover { background: #b02a37; }
+
+.dashboard {
+    max-width: 1280px;
+    margin: 24px auto;
+    padding: 0 20px 40px;
+    display: flex;
+    flex-direction: column;
+    gap: 24px;
+}
+
+/* Карточка-секция */
+.card {
+    background: #fff;
+    border-radius: 8px;
+    box-shadow: 0 2px 8px rgba(0,0,0,.06);
+    padding: 22px 26px;
+}
+.card h2 {
+    font-size: 18px;
+    margin-bottom: 16px;
+    color: #1f2937;
+    border-bottom: 1px solid #eee;
+    padding-bottom: 10px;
+}
+
+/* Уведомления */
+.alert {
+    padding: 12px 16px;
+    border-radius: 6px;
+    font-size: 14px;
+    margin-bottom: 8px;
+}
+.alert.error   { background: #fde2e2; color: #a0131c; border: 1px solid #f5c2c7; }
+.alert.success { background: #d6f5e0; color: #0a5c2a; border: 1px solid #b7e4c5; }
+
+/* Формы внутри карточек */
+.form-inline {
+    margin-bottom: 16px;
+}
+.form-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    align-items: center;
+}
+.form-row input,
+.form-row select {
+    padding: 8px 10px;
+    border: 1px solid #d1d5db;
+    border-radius: 4px;
+    font-size: 14px;
+    background: #fff;
+    min-width: 130px;
+}
+.form-row input:focus,
+.form-row select:focus {
+    outline: none;
+    border-color: #3b82f6;
+    box-shadow: 0 0 0 2px rgba(59,130,246,.2);
+}
+.hint {
+    display: block;
+    margin-top: 6px;
+    color: #6b7280;
+    font-size: 12px;
+}
+
+/* Кнопки */
+.btn {
+    padding: 8px 16px;
+    border: none;
+    border-radius: 4px;
+    cursor: pointer;
+    font-size: 14px;
+    font-weight: 500;
+    transition: background .2s, transform .05s;
+}
+.btn:active { transform: scale(.98); }
+.btn-primary   { background: #3b82f6; color: #fff; }
+.btn-primary:hover { background: #2563eb; }
+.btn-secondary { background: #e5e7eb; color: #374151; text-decoration: none; display: inline-block; }
+.btn-secondary:hover { background: #d1d5db; }
+.btn-ok        { background: #10b981; color: #fff; }
+.btn-ok:hover  { background: #059669; }
+.btn-danger    { background: #ef4444; color: #fff; }
+.btn-danger:hover{ background: #dc2626; }
+.btn-small     { padding: 4px 10px; font-size: 12px; }
+
+/* Таблицы */
+.data-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 14px;
+}
+.data-table th,
+.data-table td {
+    padding: 10px 12px;
+    text-align: left;
+    border-bottom: 1px solid #eee;
+    vertical-align: middle;
+}
+.data-table thead th {
+    background: #f9fafb;
+    color: #374151;
+    font-weight: 600;
+    font-size: 13px;
+    text-transform: uppercase;
+    letter-spacing: .3px;
+}
+.data-table tbody tr:hover { background: #f9fafb; }
+.text-center { text-align: center; }
+.muted { color: #9ca3af; font-style: italic; }
+
+/* Бейджи статусов */
+.badge {
+    display: inline-block;
+    padding: 3px 10px;
+    border-radius: 12px;
+    font-size: 12px;
+    font-weight: 500;
+}
+.badge-ok     { background: #d1fae5; color: #065f46; }
+.badge-danger { background: #fee2e2; color: #991b1b; }
+.badge-info   { background: #dbeafe; color: #1e40af; }
+
+.badge-status-new     { background: #fef3c7; color: #92400e; }
+.badge-status-process { background: #dbeafe; color: #1e40af; }
+.badge-status-done    { background: #d1fae5; color: #065f46; }
+
+/* Адаптив */
+@media (max-width: 768px) {
+    .form-row { flex-direction: column; align-items: stretch; }
+    .form-row input, .form-row select, .btn { width: 100%; }
+    .data-table { font-size: 12px; }
+    .data-table th, .data-table td { padding: 6px 8px; }
+}
+/* =========================================
+   СТИЛИ ДЛЯ РАБОЧЕГО МЕСТА АВТОМЕХАНИКА
+   ========================================= */
+
+.mech-body {
+    font-family: 'Inter', system-ui, -apple-system, sans-serif;
+    background-color: #f8f9fa;
+    color: #1a1a1a;
+    margin: 0;
+    padding: 0;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+}
+
+/* Шапка */
+.mech-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 16px 32px;
+    background: #ffffff;
+    border-bottom: 1px solid #eef0f2;
+    position: sticky;
+    top: 0;
+    z-index: 10;
+}
+
+.mech-logo {
+    font-size: 18px;
+    font-weight: 600;
+    color: #111;
+}
+.mech-logo span {
+    color: #888;
+    font-weight: 400;
+}
+
+.mech-user {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    font-size: 14px;
+    color: #555;
+}
+
+.btn-logout {
+    color: #ef4444;
+    text-decoration: none;
+    font-weight: 500;
+    padding: 6px 12px;
+    border-radius: 6px;
+    transition: background 0.2s;
+}
+.btn-logout:hover {
+    background: #fef2f2;
+}
+
+/* Основной контент */
+.mech-main {
+    max-width: 1200px;
+    margin: 0 auto;
+    padding: 32px 24px;
+    width: 100%;
+    box-sizing: border-box;
+    flex: 1;
+}
+
+.mech-title {
+    font-size: 24px;
+    font-weight: 600;
+    margin-bottom: 24px;
+    color: #111;
+}
+
+/* Уведомления */
+.mech-alert {
+    padding: 12px 16px;
+    border-radius: 8px;
+    margin-bottom: 20px;
+    font-size: 14px;
+    font-weight: 500;
+}
+.mech-alert.success {
+    background: #ecfdf5;
+    color: #065f46;
+    border: 1px solid #a7f3d0;
+}
+.mech-alert.error {
+    background: #fef2f2;
+    color: #991b1b;
+    border: 1px solid #fecaca;
+}
+
+/* Пустое состояние */
+.mech-empty {
+    text-align: center;
+    padding: 60px 20px;
+    color: #6b7280;
+    font-size: 16px;
+    background: #fff;
+    border-radius: 12px;
+    border: 1px dashed #d1d5db;
+}
+
+/* Сетка карточек */
+.mech-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+    gap: 20px;
+}
+
+/* Карточка заказа */
+.mech-card {
+    background: #ffffff;
+    border-radius: 12px;
+    padding: 20px;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.04), 0 1px 2px rgba(0,0,0,0.02);
+    display: flex;
+    flex-direction: column;
+    transition: transform 0.2s ease, box-shadow 0.2s ease;
+    border: 1px solid #f3f4f6;
+}
+
+.mech-card:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 4px 6px rgba(0,0,0,0.05), 0 1px 3px rgba(0,0,0,0.05);
+}
+
+/* Левая полоска статуса */
+.mech-card.status-new { border-left: 4px solid #f59e0b; }
+.mech-card.status-process { border-left: 4px solid #3b82f6; }
+.mech-card.status-done { border-left: 4px solid #10b981; opacity: 0.8; }
+
+.mech-card-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 16px;
+}
+
+.mech-order-id {
+    font-weight: 600;
+    font-size: 16px;
+    color: #111;
+}
+
+/* Бейджи статусов */
+.mech-badge {
+    font-size: 12px;
+    font-weight: 500;
+    padding: 4px 10px;
+    border-radius: 20px;
+}
+.badge-new { background: #fef3c7; color: #92400e; }
+.badge-process { background: #dbeafe; color: #1e40af; }
+.badge-done { background: #d1fae5; color: #065f46; }
+
+/* Тело карточки */
+.mech-card-body {
+    flex: 1;
+    margin-bottom: 20px;
+}
+
+.mech-client {
+    font-size: 16px;
+    font-weight: 600;
+    margin: 0 0 4px 0;
+    color: #1f2937;
+}
+
+.mech-car {
+    font-size: 14px;
+    color: #4b5563;
+    margin: 0 0 12px 0;
+}
+
+.mech-plate {
+    background: #f3f4f6;
+    padding: 2px 6px;
+    border-radius: 4px;
+    font-family: monospace;
+    font-weight: 600;
+    font-size: 13px;
+}
+
+.mech-desc {
+    font-size: 14px;
+    color: #6b7280;
+    line-height: 1.5;
+    margin: 0 0 12px 0;
+}
+
+.mech-date {
+    font-size: 12px;
+    color: #9ca3af;
+    margin: 0;
+}
+
+/* Подвал карточки с кнопками */
+.mech-card-footer {
+    border-top: 1px solid #f3f4f6;
+    padding-top: 16px;
+}
+
+.mech-form {
+    margin: 0;
+}
+
+.mech-btn {
+    width: 100%;
+    padding: 10px 16px;
+    border: none;
+    border-radius: 8px;
+    font-size: 14px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: all 0.2s;
+}
+
+.btn-primary {
+    background: #2563eb;
+    color: #fff;
+}
+.btn-primary:hover {
+    background: #1d4ed8;
+}
+
+.btn-success {
+    background: #10b981;
+    color: #fff;
+}
+.btn-success:hover {
+    background: #059669;
+}
+
+.mech-completed {
+    display: block;
+    text-align: center;
+    color: #10b981;
+    font-weight: 500;
+    font-size: 14px;
+}
+
+/* Адаптив */
+@media (max-width: 768px) {
+    .mech-header { padding: 12px 16px; }
+    .mech-main { padding: 20px 16px; }
+    .mech-grid { grid-template-columns: 1fr; }
+}
+/* =========================================
+   СТИЛИ ДЛЯ РАБОЧЕГО МЕСТА АВТОДИАГНОСТА
+   ========================================= */
+.diag-body {
+    font-family: 'Inter', system-ui, -apple-system, sans-serif;
+    background: #f5f7fa;
+    color: #1a1a1a;
+    margin: 0;
+    padding: 0;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+}
+
+/* Шапка */
+.diag-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 16px 32px;
+    background: #fff;
+    border-bottom: 1px solid #eef0f2;
+    position: sticky;
+    top: 0;
+    z-index: 10;
+}
+.diag-logo {
+    font-size: 18px;
+    font-weight: 600;
+    color: #111;
+}
+.diag-logo span {
+    color: #6366f1;
+    font-weight: 500;
+}
+.diag-user {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    font-size: 14px;
+    color: #555;
+}
+.diag-btn-logout {
+    color: #ef4444;
+    text-decoration: none;
+    font-weight: 500;
+    padding: 6px 12px;
+    border-radius: 6px;
+    transition: background 0.2s;
+}
+.diag-btn-logout:hover { background: #fef2f2; }
+
+/* Основной блок */
+.diag-main {
+    max-width: 1100px;
+    margin: 0 auto;
+    padding: 32px 24px;
+    width: 100%;
+    box-sizing: border-box;
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 32px;
+}
+
+/* Уведомления */
+.diag-alert {
+    padding: 12px 16px;
+    border-radius: 8px;
+    font-size: 14px;
+    font-weight: 500;
+}
+.diag-alert.success { background: #ecfdf5; color: #065f46; border: 1px solid #a7f3d0; }
+.diag-alert.error   { background: #fef2f2; color: #991b1b; border: 1px solid #fecaca; }
+
+/* Секция */
+.diag-section {
+    background: #fff;
+    border-radius: 12px;
+    padding: 24px;
+    box-shadow: 0 1px 3px rgba(0,0,0,.04);
+    border: 1px solid #eef0f2;
+}
+.diag-title {
+    font-size: 20px;
+    font-weight: 600;
+    margin: 0 0 20px 0;
+    color: #111;
+}
+.diag-subtitle {
+    font-size: 14px;
+    font-weight: 600;
+    margin: 20px 0 12px 0;
+    color: #444;
+}
+
+/* Форма */
+.diag-form { display: flex; flex-direction: column; gap: 16px; }
+.diag-form-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 16px;
+}
+.diag-label {
+    display: flex;
+    flex-direction: column;
+    font-size: 13px;
+    font-weight: 500;
+    color: #555;
+    gap: 6px;
+}
+.diag-full { grid-column: 1 / -1; }
+.diag-label select,
+.diag-label textarea,
+.diag-label input[type="text"] {
+    padding: 10px 12px;
+    border: 1px solid #d1d5db;
+    border-radius: 8px;
+    font-size: 14px;
+    font-family: inherit;
+    background: #fff;
+    transition: border-color .2s, box-shadow .2s;
+}
+.diag-label select:focus,
+.diag-label textarea:focus {
+    outline: none;
+    border-color: #6366f1;
+    box-shadow: 0 0 0 3px rgba(99,102,241,.15);
+}
+
+/* Список запчастей */
+.diag-parts-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    max-height: 220px;
+    overflow-y: auto;
+    padding: 10px;
+    background: #fafbfc;
+    border: 1px solid #eef0f2;
+    border-radius: 8px;
+}
+.diag-part-item {
+    display: grid;
+    grid-template-columns: auto 1fr auto 70px;
+    align-items: center;
+    gap: 12px;
+    padding: 8px 10px;
+    border-radius: 6px;
+    cursor: pointer;
+    transition: background .15s;
+}
+.diag-part-item:hover { background: #eef2ff; }
+.diag-part-item input[type="checkbox"] {
+    width: 16px; height: 16px; cursor: pointer;
+}
+.diag-part-name { font-size: 14px; color: #1f2937; }
+.diag-part-price { font-size: 13px; color: #6b7280; font-weight: 500; }
+.diag-part-qty {
+    padding: 4px 8px;
+    border: 1px solid #d1d5db;
+    border-radius: 6px;
+    font-size: 13px;
+    text-align: center;
+    width: 100%;
+}
+
+/* Кнопки */
+.diag-btn {
+    padding: 10px 18px;
+    border: none;
+    border-radius: 8px;
+    font-size: 14px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: all .2s;
+    font-family: inherit;
+}
+.diag-btn-primary { background: #6366f1; color: #fff; align-self: flex-start; }
+.diag-btn-primary:hover { background: #4f46e5; }
+.diag-btn-accept { background: #3b82f6; color: #fff; width: 100%; }
+.diag-btn-accept:hover { background: #2563eb; }
+.diag-btn-pay { background: #10b981; color: #fff; width: 100%; }
+.diag-btn-pay:hover { background: #059669; }
+
+/* Список заказов */
+.diag-orders {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+    gap: 16px;
+}
+.diag-card {
+    background: #fff;
+    border-radius: 10px;
+    padding: 16px;
+    border: 1px solid #eef0f2;
+    border-left: 4px solid #d1d5db;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    transition: transform .2s, box-shadow .2s;
+}
+.diag-card:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 4px 10px rgba(0,0,0,.05);
+}
+.diag-status-new      { border-left-color: #f59e0b; }
+.diag-status-accepted { border-left-color: #3b82f6; }
+.diag-status-paid     { border-left-color: #10b981; opacity: .85; }
+
+.diag-card-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+}
+.diag-order-num { font-weight: 600; font-size: 15px; }
+
+/* Бейджи */
+.diag-badge {
+    font-size: 12px;
+    font-weight: 500;
+    padding: 4px 10px;
+    border-radius: 20px;
+}
+.diag-badge-new      { background: #fef3c7; color: #92400e; }
+.diag-badge-accepted { background: #dbeafe; color: #1e40af; }
+.diag-badge-paid     { background: #d1fae5; color: #065f46; }
+.diag-badge-process  { background: #e0e7ff; color: #3730a3; }
+.diag-badge-done     { background: #d1fae5; color: #065f46; }
+
+.diag-card-body { font-size: 14px; display: flex; flex-direction: column; gap: 6px; }
+.diag-client { font-weight: 600; color: #1f2937; }
+.diag-car { color: #4b5563; font-size: 13px; }
+.diag-car code {
+    background: #f3f4f6;
+    padding: 2px 6px;
+    border-radius: 4px;
+    font-family: monospace;
+    font-weight: 600;
+}
+.diag-desc { color: #6b7280; line-height: 1.5; margin: 4px 0; }
+.diag-parts { font-size: 13px; color: #374151; }
+.diag-cost { font-size: 14px; color: #1f2937; }
+.diag-date { font-size: 12px; color: #9ca3af; }
+
+.diag-card-foot { border-top: 1px solid #f3f4f6; padding-top: 12px; }
+.diag-finished { display: block; text-align: center; color: #10b981; font-weight: 500; font-size: 14px; }
+
+.diag-empty {
+    text-align: center;
+    padding: 40px 20px;
+    color: #6b7280;
+    background: #fafbfc;
+    border: 1px dashed #d1d5db;
+    border-radius: 8px;
+}
+
+/* Адаптив */
+@media (max-width: 768px) {
+    .diag-header { padding: 12px 16px; }
+    .diag-main { padding: 20px 16px; }
+    .diag-form-grid { grid-template-columns: 1fr; }
+    .diag-orders { grid-template-columns: 1fr; }
+}
+/* Успешное сообщение авторизации для механика */
+.mech-alert.success {
+    background: #ecfdf5;
+    color: #065f46;
+    border: 1px solid #a7f3d0;
+    padding: 12px 16px;
+    border-radius: 8px;
+    margin-bottom: 20px;
+    font-size: 14px;
+    font-weight: 500;
+}
+
+/* Успешное сообщение авторизации для диагноста */
+.diag-alert.success {
+    background: #ecfdf5;
+    color: #065f46;
+    border: 1px solid #a7f3d0;
+    padding: 12px 16px;
+    border-radius: 8px;
+    margin-bottom: 20px;
+    font-size: 14px;
+    font-weight: 500;
+}
+
+/* Успешное сообщение для дашборда (уже есть, но на всякий случай) */
+.alert.success {
+    background: #d6f5e0;
+    color: #0a5c2a;
+    border: 1px solid #b7e4c5;
+    padding: 12px 16px;
+    border-radius: 6px;
+    font-size: 14px;
+    margin-bottom: 8px;
+}
